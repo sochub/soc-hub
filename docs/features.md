@@ -133,6 +133,15 @@ local Ollama by default (see [AI providers](#ai-providers)).
   can be edited on the card; the action type, target case and status stay as proposed.
 - **Defanged indicators** — `hxxp://evil[.]com` or `10[.]0[.]0[.]5` in a message is recognised and stored
   as the real value.
+- **Only what was asked** — a small model tends to fill every field of an action. A proposal keeps a field
+  only if the message asked for it and its value is valid: "tag this as data exfiltration" proposes the tags and
+  not a status or severity change; an invented search value is dropped from "find related". "Yes, do it" keeps
+  what the copilot just offered.
+- **Read from your words** — "find related cases", "raise the severity to high", "mark this as resolved" and
+  "reopen the case" are understood from the message itself, so they still get their card when the model answers
+  with nothing. Questions ("should we raise the severity?") do not.
+- **Silent models** — with `OLLAMA_THINKING=false`, a reasoning model that returns nothing is asked once more
+  with thinking on, and a reply that produced a card is never labelled "No response from AI".
 - **Clear** — the header's Clear button starts a fresh conversation (case or general), so unrelated
   questions don't share context.
 
@@ -457,7 +466,12 @@ model, never case data.
 
 **Matches with your observables.** Each item's title and summary are scanned for indicators (IP addresses,
 domains, URLs, file hashes, email addresses; defanged forms such as `hxxp://` and `[.]` are read as the real
-value), shown on the card as plain text. The item's own link and its feed's host are not counted. When one of
+value), shown on the card as plain text. The item's own link and its feed's host are not counted. Extraction is
+precision-first, because a wrong indicator becomes a wrong match: a value is kept when the author defanged it,
+when it comes right after indicator language ("connections from", "traffic to", "C2"), when it continues such a
+list, or when it is a file hash. Version numbers ("upgrade to 5.2.3.18", "25.1.1.1 and earlier"), vendor
+reference links, product names and private or loopback addresses are never kept, so a plainly written indicator
+with no such context can be missed. When one of
 those indicators, or a CVE id the item mentions, is also one of the organization's artifacts or IOCs, the brief is
 flagged **Matches your observables** with the matched values, the cases they are on (up to five each) and whether
 it is an IOC; a **Matches my observables** filter lists only those, and the Briefs entry in the sidebar marks
@@ -468,7 +482,7 @@ anywhere, including to the AI model. A feed only carries a summary, so indicator
 article are not seen. An admin can switch matching off under **Settings -> Briefs** (it is on by default);
 indicators are still listed, since they are part of the article.
 
-**Outbound calls.** The built-in feed URLs above (`sochub.io` and `cisa.gov`), any feed an admin added, and the
+**Outbound calls.** The built-in feed URLs above (`vulndigest.sochub.io` and `cisa.gov`), any feed an admin added, and the
 organization's AI provider. Nothing about the organization is sent to a feed.
 
 **Retention.** Items older than 90 days are deleted, with their briefs and read/saved marks.
