@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Bookmark, BookmarkCheck, CheckCheck, Crosshair, ExternalLink, Search, Sparkles, X } from 'lucide-react';
+import { Bookmark, BookmarkCheck, CheckCheck, Crosshair, ExternalLink, FolderPlus, Search, Send, Sparkles, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { apiErrorMessage } from '../../api/errors';
 import { cn } from '../../lib/utils';
 import type { User } from '../../types';
+import Modal from '../../components/layout/Modal';
 import PageContainer from '../../components/layout/PageContainer';
-import { Badge, Button, EmptyState, ErrorState, Input, PageHeader, Pager, Select, Skeleton } from '../../components/ui';
+import { Badge, Button, EmptyState, ErrorState, Input, Label, PageHeader, Pager, Select, Skeleton, StatusStamp, Textarea } from '../../components/ui';
 import { formatDateTime } from '../../utils/datetime';
 import { useMyTimezone } from '../../utils/useMyTimezone';
 import { relativeTime } from '../notifications/api';
@@ -19,6 +20,8 @@ interface Match { value: string; type: string; cases: { id: number; title: strin
 interface BriefItem {
     id: number; title: string; summary: string; url: string | null; published_at: string; kind: Kind; cves: string[];
     indicators: Indicator[]; matches: Match[];
+    cases: { id: number; title: string; status: string }[];
+    shared: { count: number; last_at: string | null; channel: string | null };
     source: { id: number; name: string }; brief: AiBrief | null; read: boolean; saved: boolean;
 }
 
@@ -91,9 +94,82 @@ function IndicatorChips({ indicators }: { indicators: Indicator[] }) {
     );
 }
 
-function ItemCard({ item, canBrief, tz, onRead, onFilter }: {
-    item: BriefItem; canBrief: boolean; tz: string | null; onRead: () => void; onFilter: (next: Record<string, string>) => void;
+const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
+const MAX_CASE_ARTIFACTS = 25;  // the server adds at most this many (CVE ids first, then indicators)
+
+/** Open a case from a brief: its text becomes the description, its CVE ids and indicators become artifacts. */
+function CreateCaseDialog({ item, onClose }: { item: BriefItem; onClose: () => void }) {
+    const qc = useQueryClient();
+    const [title, setTitle] = useState(item.title);
+    const [severity, setSeverity] = useState('medium');
+    const create = useMutation({
+        mutationFn: async () => (await api.post(`/briefs/${item.id}/case`, { title: title.trim(), severity })).data as { case_id: number },
+        onSuccess: () => { onClose(); return qc.invalidateQueries({ queryKey: ['briefs'] }); },
+    });
+    const artifacts = Math.min(MAX_CASE_ARTIFACTS, item.cves.length + item.indicators.length);
+    return (
+        <Modal open onClose={onClose} title="Create a case from this brief" size="md"
+            footer={<>
+                <Button variant="secondary" onClick={onClose}>Cancel</Button>
+                <Button disabled={!title.trim() || create.isPending} onClick={() => create.mutate()}>{create.isPending ? 'Creating…' : 'Create case'}</Button>
+            </>}>
+            <div className="space-y-4">
+                {item.cases.length > 0 && (
+                    <div role="status" className="rounded-md border border-severity-medium/40 bg-severity-medium/5 p-3 text-sm text-fg-2">
+                        <p className="font-medium text-fg">This brief already has {item.cases.length === 1 ? 'a case' : `${item.cases.length} cases`}.</p>
+                        <ul className="mt-1 space-y-0.5">
+                            {item.cases.map((c) => <li key={c.id}><Link to={`/cases/${c.id}`} className="text-accent hover:underline">Case #{c.id} {c.title}</Link></li>)}
+                        </ul>
+                        <p className="mt-1">Creating another one makes a separate case.</p>
+                    </div>
+                )}
+                <div><Label htmlFor="brief-case-title">Title</Label>
+                    <Input id="brief-case-title" value={title} maxLength={500} onChange={(e) => setTitle(e.target.value)} /></div>
+                <div><Label htmlFor="brief-case-severity">Severity</Label>
+                    <Select id="brief-case-severity" value={severity} onChange={(e) => setSeverity(e.target.value)}>
+                        {SEVERITIES.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+                    </Select></div>
+                <p className="text-xs text-fg-3">
+                    The case description gets the brief: its source, the link to the original{item.brief?.status === 'ready' ? ', the AI-written brief' : ''} and the source summary.
+                    {artifacts > 0 ? ` ${artifacts} CVE${artifacts === 1 ? '' : 's'} and indicator${artifacts === 1 ? '' : 's'} from the brief ${artifacts === 1 ? 'is' : 'are'} added as artifacts.` : ' This brief has no CVEs or indicators to add as artifacts.'}
+                    {' '}You become the owner.
+                </p>
+                {create.isError && <p role="alert" className="text-xs text-severity-critical">{apiErrorMessage(create.error, 'Could not create the case.')}</p>}
+            </div>
+        </Modal>
+    );
+}
+
+/** Post a brief to the organization's Slack default channel, with an optional note. */
+function ShareDialog({ item, channel, onClose }: { item: BriefItem; channel: string; onClose: () => void }) {
+    const qc = useQueryClient();
+    const [note, setNote] = useState('');
+    const share = useMutation({
+        mutationFn: async () => (await api.post(`/briefs/${item.id}/share/slack`, { note: note.trim() || null })).data,
+        onSuccess: () => { onClose(); return qc.invalidateQueries({ queryKey: ['briefs'] }); },
+    });
+    return (
+        <Modal open onClose={onClose} title="Share to Slack" size="md"
+            footer={<>
+                <Button variant="secondary" onClick={onClose}>Cancel</Button>
+                <Button disabled={share.isPending} onClick={() => share.mutate()}>{share.isPending ? 'Sharing…' : 'Share'}</Button>
+            </>}>
+            <div className="space-y-4">
+                <p className="text-sm text-fg-2">Posts this brief to <span className="font-mono text-fg">{channel}</span>, your organization&rsquo;s default Slack channel, with your name.</p>
+                {item.shared.count > 0 && item.shared.last_at && <p className="text-xs text-fg-3">Already shared {item.shared.count === 1 ? 'once' : `${item.shared.count} times`}, last on {formatDateTime(item.shared.last_at)}.</p>}
+                <div><Label htmlFor="brief-share-note">Note (optional)</Label>
+                    <Textarea id="brief-share-note" rows={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} /></div>
+                {share.isError && <p role="alert" className="text-xs text-severity-critical">{apiErrorMessage(share.error, 'Could not share to Slack.')}</p>}
+            </div>
+        </Modal>
+    );
+}
+
+function ItemCard({ item, canBrief, slack, tz, onRead, onFilter }: {
+    item: BriefItem; canBrief: boolean; slack?: { connected: boolean; channel: string | null }; tz: string | null;
+    onRead: () => void; onFilter: (next: Record<string, string>) => void;
 }) {
+    const [dialog, setDialog] = useState<'case' | 'share' | null>(null);
     const qc = useQueryClient();
     const [open, setOpen] = useState(false);
     const href = safeHref(item.url);
@@ -182,7 +258,30 @@ function ItemCard({ item, canBrief, tz, onRead, onFilter }: {
                     </div>
                 </>
             )}
+            {(canBrief || item.cases.length > 0 || item.shared.count > 0) && (
+                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3 text-xs">
+                    {canBrief && <Button size="sm" variant="secondary" onClick={() => setDialog('case')}><FolderPlus size={12} aria-hidden />Create case</Button>}
+                    {canBrief && slack?.connected && (
+                        // aria-disabled, not disabled: a disabled button swallows hover, so the reason would never show
+                        <Button size="sm" variant="secondary" aria-disabled={!slack.channel} className={cn(!slack.channel && 'opacity-50 cursor-not-allowed')}
+                            title={slack.channel ? `Post to ${slack.channel}` : 'No default Slack channel is set. An admin can set one in Settings, Integrations, Slack.'}
+                            onClick={() => { if (slack.channel) setDialog('share'); }}><Send size={12} aria-hidden />Share to Slack</Button>
+                    )}
+                    {item.cases.map((c) => (
+                        <span key={c.id} className="inline-flex items-center gap-1.5">
+                            <Link to={`/cases/${c.id}`} title={c.title} className="text-accent hover:underline">Case #{c.id}</Link><StatusStamp status={c.status} />
+                        </span>
+                    ))}
+                    {item.shared.count > 0 && item.shared.last_at && (
+                        <span className="text-fg-3">Shared to <span className="font-mono">{item.shared.channel}</span>{' '}
+                            <time dateTime={item.shared.last_at} title={formatDateTime(item.shared.last_at, tz)}>{relativeTime(item.shared.last_at, tz)}</time>
+                            {item.shared.count > 1 && ` (${item.shared.count} times)`}</span>
+                    )}
+                </div>
+            )}
             {state.isError && <p role="alert" className="mt-2 text-xs text-severity-critical">{apiErrorMessage(state.error, 'Could not update this item.')}</p>}
+            {dialog === 'case' && <CreateCaseDialog item={item} onClose={() => setDialog(null)} />}
+            {dialog === 'share' && slack?.channel && <ShareDialog item={item} channel={slack.channel} onClose={() => setDialog(null)} />}
         </article>
     );
 }
@@ -229,6 +328,11 @@ function BriefList({ canBrief, correlate }: { canBrief: boolean; correlate: bool
     const refresh = () => qc.invalidateQueries({ queryKey: ['briefs'] });
     const markRead = useMutation({ mutationFn: async (id: number) => api.post(`/briefs/${id}/state`, { read: true }), onSuccess: refresh });
     const readAll = useMutation({ mutationFn: async () => api.post('/briefs/read-all', null, { params: filters }), onSuccess: refresh });
+    // Where "Share to Slack" would post; analysts and admins only (the endpoint refuses viewers).
+    const { data: slack } = useQuery({
+        queryKey: ['briefs', 'slack'], enabled: canBrief, retry: false, staleTime: 60_000,
+        queryFn: async () => (await api.get('/briefs/slack')).data as { connected: boolean; channel: string | null },
+    });
     const sourceName = items.find((i) => String(i.source.id) === source)?.source.name;
 
     return (
@@ -276,7 +380,7 @@ function BriefList({ canBrief, correlate }: { canBrief: boolean; correlate: bool
             ) : (
                 <div className="space-y-2">
                     {items.map((i) => (
-                        <ItemCard key={i.id} item={i} canBrief={canBrief} tz={tz}
+                        <ItemCard key={i.id} item={i} canBrief={canBrief} slack={slack} tz={tz}
                             onRead={() => { if (!i.read) markRead.mutate(i.id); }} onFilter={(next) => setParams(next)} />
                     ))}
                 </div>

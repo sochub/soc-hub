@@ -22,6 +22,7 @@ API = "/api/v1/briefs"
 ENDPOINTS = [  # every route, with a body that would be valid if the feature were on
     ("GET", "/", None), ("GET", "/unread-count", None), ("POST", "/read-all", None),
     ("POST", "/{item}/state", {"read": True}), ("POST", "/{item}/brief", None),
+    ("POST", "/{item}/case", None), ("POST", "/{item}/share/slack", None), ("GET", "/slack", None),
     ("GET", "/sources", None), ("POST", "/sources", {"name": "n", "url": "https://x.example.test/rss", "kind": "news"}),
     ("PUT", "/sources/{source}", {"enabled": False}), ("DELETE", "/sources/{source}", None),
 ]
@@ -117,7 +118,8 @@ def test_list_filters_paging_and_state():
                     "id": a.id, "title": "Acme 100%_done gateway bypass", "summary": "Exploited in the wild",
                     "url": "https://articles.example.test/a", "published_at": first["published_at"],
                     "kind": "vulnerability", "cves": ["CVE-2026-1111", "CVE-2026-2222"],
-                    "indicators": [], "matches": [],
+                    "indicators": [], "matches": [], "cases": [],
+                    "shared": {"count": 0, "last_at": None, "channel": None},
                     "source": {"id": shared.id, "name": "Shared vulns"},
                     "brief": {"status": "ready", "what_happened": "W", "why_it_matters": "Y", "lessons": ["L1", "L2"],
                               "model": "ollama/llama3", "created_at": first["brief"]["created_at"]},

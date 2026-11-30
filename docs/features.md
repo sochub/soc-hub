@@ -482,7 +482,25 @@ anywhere, including to the AI model. A feed only carries a summary, so indicator
 article are not seen. An admin can switch matching off under **Settings -> Briefs** (it is on by default);
 indicators are still listed, since they are part of the article.
 
-**Outbound calls.** The built-in feed URLs above (`vulndigest.sochub.io` and `cisa.gov`), any feed an admin added, and the
-organization's AI provider. Nothing about the organization is sent to a feed.
+**Create a case from a brief.** Analysts and admins can open a case straight from a brief (**Create case**, or
+`POST /api/v1/briefs/{id}/case`). It is an ordinary case, created the same way as any other (the person who
+clicked owns it, AI triage runs, `case.created` workflows fire), tagged `brief` and the brief's kind, with source
+`brief`. The description carries the brief as plain labelled lines (case descriptions are shown as text): source
+and date, the title, the link to the original, the AI-written brief when there is one, and the source summary,
+each flattened to one line. The brief's CVE ids and indicators (up to 25) are added as artifacts described
+"From brief: <source>". The brief then shows its cases; a second case from the same brief is allowed after a
+warning. A case made from a brief does not make that brief match the organization's observables: only observables
+seen elsewhere count.
+
+**Share to Slack.** With Slack connected and a default channel set (**Settings -> Integrations -> Slack**),
+analysts and admins can post a brief to that channel with an optional note (**Share to Slack**, or
+`POST /api/v1/briefs/{id}/share/slack`). The message has the title linked to the original, source, date, kind and
+CVE ids, the AI-written brief (labelled as such) or else the start of the source summary, the values that match
+the organization's observables when matching is on, and who shared it. Every piece of feed text and the note are
+escaped, so nothing in them can mention people, ping a channel or add links. Each share is recorded and audited,
+and the brief shows where and when it was last shared.
+
+**Outbound calls.** The built-in feed URLs above (`vulndigest.sochub.io` and `cisa.gov`), any feed an admin added, the
+organization's AI provider, and Slack when someone shares a brief. Nothing about the organization is sent to a feed.
 
 **Retention.** Items older than 90 days are deleted, with their briefs and read/saved marks.

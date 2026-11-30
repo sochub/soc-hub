@@ -542,7 +542,15 @@ def test_migration_round_trip():
         assert asyncio.run(columns()) == correlated and asyncio.run(item_columns()) >= {"indicators"}
         alembic("downgrade", "-1")
         assert asyncio.run(columns()) == full and "indicators" not in asyncio.run(item_columns())
+        alembic("upgrade", "b8d0e2f4a6c3")
+        assert asyncio.run(columns()) == correlated and "indicators" in asyncio.run(item_columns())
+        # cases created from a brief and Slack shares, on top of that
+        actions = (correlated[0] | {"brief_cases", "brief_shares"}, correlated[1], "c9e1f3a5b7d4")
+        alembic("upgrade", "c9e1f3a5b7d4")
+        assert asyncio.run(columns()) == actions
+        alembic("downgrade", "-1")
+        assert asyncio.run(columns()) == correlated
         alembic("upgrade", "head")
-        assert asyncio.run(columns())[:2] == correlated[:2] and "indicators" in asyncio.run(item_columns())
+        assert asyncio.run(columns())[:2] == actions[:2]
     finally:
         asyncio.run(admin(f'drop database if exists "{scratch}" with (force)'))

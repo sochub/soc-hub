@@ -76,3 +76,27 @@ class BriefUserState(Base):
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
     read_at = Column(DateTime(timezone=True), nullable=True)
     saved_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class BriefCase(Base):
+    """A case an organization created from a brief (POST /briefs/{id}/case). More than one is allowed."""
+    __tablename__ = "brief_cases"
+
+    item_id = Column(Integer, ForeignKey("brief_items.id", ondelete="CASCADE"), primary_key=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    case_id = Column(Integer, ForeignKey("cases.id", ondelete="CASCADE"), primary_key=True)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class BriefShare(Base):
+    """One post of a brief to the organization's Slack default channel."""
+    __tablename__ = "brief_shares"
+    __table_args__ = (Index("ix_brief_shares_item_tenant", "item_id", "tenant_id"),)
+
+    id = Column(Integer, primary_key=True)
+    item_id = Column(Integer, ForeignKey("brief_items.id", ondelete="CASCADE"), nullable=False)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    channel = Column(String(120), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
