@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+import app.db.base  # noqa: F401  (registers every model: this file builds BriefItem rows without the app)
 from app.ai.untrusted import PREFIX
 from app.models.brief import BriefItem
 from app.services import briefs
@@ -203,7 +204,8 @@ def test_extract_indicators():
     assert {"type": "email", "value": "soc@victim.example.com"} in found
     values = [f["value"] for f in found]
     # the item's own link and its feed's host are not indicators (as a URL, a bare domain, or with www.)
-    assert not any("blog.example.org" in v or "feeds.example.org" in v for v in values)
+    hosts = {briefs._host(f["value"]) for f in found if f["type"] in ("url", "domain")}
+    assert hosts == {"evil-c2.example.net"}  # exact hosts: neither blog.example.org nor feeds.example.org
     assert "10.2.3.4" not in values  # the detector's own rule: a version is not an IP
     assert all(set(f) == {"type", "value"} for f in found)
     assert briefs.extract_indicators("Nothing here", "", None, None) == []
