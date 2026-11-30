@@ -5,6 +5,7 @@ All functions only flush; the caller commits (and emits workflow events after co
 import asyncio
 import json
 import re
+from typing import Optional
 
 from fastapi import HTTPException
 from sqlalchemy import case as sql_case, func, or_, select
