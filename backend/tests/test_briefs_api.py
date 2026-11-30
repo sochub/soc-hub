@@ -287,6 +287,9 @@ def test_sources_admin(monkeypatch):
                                 "kind": "news", "format": "rss", "builtin": False, "enabled": True,
                                 "last_fetched_at": None, "last_ok_at": None, "last_error": None, "item_count": 0}
                 assert (await cl.post(API + "/sources", headers=h["admin"], json=new)).status_code == 409
+                # a feed that is already a built-in can't be added again (its items would show twice)
+                r = await cl.post(API + "/sources", headers=h["admin"], json={**new, "url": builtin.url.upper()})
+                assert r.status_code == 409 and "built-in" in r.json()["detail"], r.text
                 # the same URL is fine for another organization
                 assert (await cl.post(API + "/sources", headers=oh["admin"], json=new)).status_code == 201
 

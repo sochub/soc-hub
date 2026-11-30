@@ -416,6 +416,10 @@ async def create_source(
                           .where(BriefSource.tenant_id == tenant.id))).scalar_one()
     if n >= briefs.MAX_TENANT_SOURCES:
         raise HTTPException(status_code=400, detail=f"At most {briefs.MAX_TENANT_SOURCES} sources per organization")
+    # The same feed twice would show every item twice (once per source).
+    if (await db.execute(select(BriefSource.id).where(BriefSource.tenant_id.is_(None), BriefSource.enabled.is_(True),
+                                                      func.lower(BriefSource.url) == body.url.lower()))).first():
+        raise HTTPException(status_code=409, detail="This feed is already a built-in source")
     s = BriefSource(tenant_id=tenant.id, name=body.name, url=body.url, kind=body.kind, format="rss",
                     created_by=current_user.id)
     db.add(s)

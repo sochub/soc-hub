@@ -61,9 +61,12 @@ class FeedError(Exception):
     """A fetch/parse failure whose message is safe to store and show (no URLs, no raw exception text)."""
 
 
+CENTRAL_NAME = "VulnDigest briefs"  # the sochub-run central feed (settings.BRIEFS_CENTRAL_FEED_URL)
+
+
 def builtin_sources() -> List[dict]:
     return [
-        {"name": "sochub briefs", "url": settings.BRIEFS_CENTRAL_FEED_URL.strip(), "kind": "incident", "format": "rss"},
+        {"name": CENTRAL_NAME, "url": settings.BRIEFS_CENTRAL_FEED_URL.strip(), "kind": "vulnerability", "format": "rss"},
         {"name": "CISA Known Exploited Vulnerabilities", "url": KEV_URL, "kind": "vulnerability", "format": "cisa_kev"},
         {"name": "CISA Cybersecurity Advisories", "url": "https://www.cisa.gov/cybersecurity-advisories/all.xml",
          "kind": "vulnerability", "format": "rss"},

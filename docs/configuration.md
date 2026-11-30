@@ -316,7 +316,7 @@ default-queue worker and makes no outbound call while no organization has the fe
 
 | Variable | Description | Default |
 |---|---|---|
-| `BRIEFS_CENTRAL_FEED_URL` | The sochub briefs feed (RSS/Atom) offered to every organization as a built-in source. Empty string = no central feed. A feed that does not answer is recorded on the source (visible to admins on the Sources tab), not logged as an error | `https://sochub.io/briefs/rss.xml` |
+| `BRIEFS_CENTRAL_FEED_URL` | The sochub-run VulnDigest briefs feed (RSS/Atom: exploited and notable vulnerabilities, with indicators) offered to every organization as the built-in source "VulnDigest briefs". Empty string = no central feed. A feed that does not answer is recorded on the source (visible to admins on the Sources tab), not logged as an error | `https://vulndigest.sochub.io/briefs.xml` |
 
 The daily cap (`BRIEFS_DAILY_CAP`, 40 AI briefs per organization per UTC day) is a constant in
 `backend/app/services/briefs.py` for now, next to the other limits (fetch interval, 90-day retention, response

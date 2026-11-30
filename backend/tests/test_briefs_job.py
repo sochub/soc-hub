@@ -121,7 +121,7 @@ def test_fetch_job(monkeypatch):
 
             async with AsyncSessionLocal() as db:
                 by_name = {s.name: s for s in (await db.execute(select(BriefSource))).scalars().all()}
-                kev_src, central = by_name["CISA Known Exploited Vulnerabilities"], by_name["sochub briefs"]
+                kev_src, central = by_name["CISA Known Exploited Vulnerabilities"], by_name["VulnDigest briefs"]
                 ids.brief_sources += [kev_src.id, central.id]
                 # one failing source never stops the others
                 assert [i.guid for i in await _items(db, good.id)] == ["a", "b"]
@@ -244,7 +244,7 @@ def test_retention_and_old_entries(monkeypatch):
                 assert (await db.execute(select(BriefUserState).where(BriefUserState.item_id == old.id))).first() is None
                 # empty BRIEFS_CENTRAL_FEED_URL = no central feed: never created, never fetched
                 assert (await db.execute(select(BriefSource).where(
-                    BriefSource.tenant_id.is_(None), BriefSource.name == "sochub briefs"))).first() is None
+                    BriefSource.tenant_id.is_(None), BriefSource.name == "VulnDigest briefs"))).first() is None
             assert all("sochub" not in u for u in web.urls())
             assert keep.id
         finally:
@@ -257,7 +257,7 @@ def test_builtins_are_idempotent_and_follow_the_setting(monkeypatch):
         try:
             async def central(db):
                 return (await db.execute(select(BriefSource).where(
-                    BriefSource.tenant_id.is_(None), BriefSource.name == "sochub briefs")
+                    BriefSource.tenant_id.is_(None), BriefSource.name == "VulnDigest briefs")
                     .execution_options(populate_existing=True))).scalars().all()
 
             async with AsyncSessionLocal() as db:
@@ -269,7 +269,7 @@ def test_builtins_are_idempotent_and_follow_the_setting(monkeypatch):
                 assert sorted((r.name, r.kind, r.format) for r in rows) == [
                     ("CISA Cybersecurity Advisories", "vulnerability", "rss"),
                     ("CISA Known Exploited Vulnerabilities", "vulnerability", "cisa_kev"),
-                    ("sochub briefs", "incident", "rss")]
+                    ("VulnDigest briefs", "vulnerability", "rss")]
                 first = (await central(db))[0]
                 assert first.url == CENTRAL and first.enabled is True
                 monkeypatch.setattr(settings, "BRIEFS_CENTRAL_FEED_URL", "https://other.example.test/rss.xml")

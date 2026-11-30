@@ -416,8 +416,8 @@ learned. It is **off by default** and switched on per organization by an admin u
 (Organization group), where all of its configuration lives; the Briefs page itself only shows the briefs. While it is off the page, the navigation entry and the `/api/v1/briefs` API do not exist for that
 organization (404), and when no organization has it on the deployment makes no outbound calls for it at all.
 
-**Sources.** Built-in sources are shared by every organization on the deployment: the sochub briefs feed
-(`BRIEFS_CENTRAL_FEED_URL`), the CISA Known Exploited Vulnerabilities catalog (entries added in the last 30 days)
+**Sources.** Built-in sources are shared by every organization on the deployment: VulnDigest briefs, the sochub-run
+feed of exploited and notable vulnerabilities (`BRIEFS_CENTRAL_FEED_URL`), the CISA Known Exploited Vulnerabilities catalog (entries added in the last 30 days)
 and the CISA cybersecurity advisories feed. An admin can switch any built-in off for their own organization, and
 add up to 20 RSS or Atom feeds of their own (https only) under **Settings -> Briefs**, which also shows when each
 source was last fetched and, in plain words, why the last fetch failed. An organization's own sources and their
