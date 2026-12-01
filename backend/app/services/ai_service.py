@@ -6,6 +6,7 @@ import logging
 from app.ai import llm, untrusted
 from app.ai.errors import AIError
 from app.ai.untrusted import fence
+from app.utils.copilot_heuristics import detect_indicators, refang
 
 logger = logging.getLogger(__name__)
 
@@ -299,10 +300,12 @@ PROFILE_FOOTER = (
     "(\"most likely the expected nightly scan, per the organization profile\"), not with a threat. Do not describe "
     "it as a possible compromise or attack. The next steps are then only the two or three checks that confirm it "
     "(does the time match the schedule, is the source really that system, is the scope what it normally does), "
-    "and what would make it suspicious instead. No reputation lookups, containment or threat hunting for it. "
-    "Do not tell the analyst to close the case or which outcome to pick (false positive, legitimate): that "
-    "decision is theirs.\n"
+    "what would make it suspicious instead, and that the case can be closed as a false positive if they hold. "
+    "No reputation lookups, containment or threat hunting for it.\n"
 )
+
+
+_RAISES_STAKES = re.compile(r"\b(critical|sensitive|privileged|crown|payment|escalate|admin(istrator)?s?)\b", re.IGNORECASE)
 
 
 def _profile_block(profile: Optional[str]) -> str:
@@ -413,9 +416,9 @@ class AIService:
             prompt += (
                 "\n\nIf the organization profile explains this case as known or expected activity, the first "
                 "sentence says so plainly, and the next steps are ONLY: confirm the timing matches the schedule, "
-                "confirm the source really is that system, confirm the scope is what it normally does. Nothing "
-                "about attackers, command and control, exfiltration or reputation, and no advice to close the "
-                "case or on its outcome (false positive, legitimate): the analyst decides that."
+                "confirm the source really is that system, confirm the scope is what it normally does, then close "
+                "the case as a false positive. Nothing about attackers, command and control, exfiltration or "
+                "reputation."
             )
 
         try:
@@ -673,6 +676,46 @@ class AIService:
             logger.warning("Forced action extraction: unparseable reply")
             return None
         return _as_action(data) if data.get("type") in _VALID_ACTION_TYPES else None
+
+    async def profile_explains(self, context: Dict[str, Any]) -> Optional[str]:
+        """The organization profile line that explains this case as known, benign activity, else None.
+
+        Two gates: the line must name one of the case's own indicators (checked here, not by the model), and the
+        model must then say the case reports the very activity that line calls normal (a line can also name a
+        critical system, or the scanner can be reported for something a scanner does not do)."""
+        text = f"{context.get('title') or ''}\n{context.get('description') or ''}"
+        values = {str(a.get("value") or "").lower() for a in context.get("artifacts") or []}
+        values |= {d["value"].lower() for d in detect_indicators(refang(text), limit=20)}
+        values.discard("")
+        lines = [ln.strip() for ln in (await self.profile()).splitlines()
+                 if any(v in ln.lower() for v in values)]
+        # ponytail: a word list, not understanding. A line that marks something as critical never offers a close,
+        # whatever the model then says; it errs toward not offering. Drop it if a stronger model makes it moot.
+        lines = [ln for ln in lines if not _RAISES_STAKES.search(ln)]
+        if not lines:
+            return None
+        line = lines[0][:PROFILE_SUGGESTION_CHARS * 2]
+        try:
+            data = _parse_json_reply(await self._complete([
+                {"role": "system", "content":
+                    "An organization's administrators wrote this line about what is normal in their environment:\n"
+                    f"{line}\n"
+                    "A case was opened (below). Answer three things, in this order:\n"
+                    "- normal_activity: what the line says this system or account normally does, in a few words "
+                    "(\"none stated\" when the line only says what it holds or that it is critical, sensitive or "
+                    "important: holding data is not an activity);\n"
+                    "- reported_activity: what the case reports it doing, in a few words;\n"
+                    "- same: true when the normal activity would produce what the case reports, even if the "
+                    "reporter did not know and describes it as suspicious (a vulnerability scanner reported for port "
+                    "scanning, port mapping or reconnaissance; a backup account reported for reading many files). "
+                    "false when it is a different kind of activity (malware, sign-in failures, data leaving the "
+                    "network) or when no normal activity is stated.\n"
+                    'Output ONLY strict JSON: {"normal_activity": "...", "reported_activity": "...", "same": true|false}'},
+                {"role": "user", "content": fence(_sanitize_text(text, 1500))},
+            ], temperature=0, json_mode=True)) or {}
+        except AIError:
+            return None
+        return line if data.get("same") is True else None
 
     async def suggest_profile_additions(self, cases: List[Dict[str, Any]]) -> List[str]:
         """Up to PROFILE_SUGGESTIONS one-line additions to the organization profile, drawn from cases closed as

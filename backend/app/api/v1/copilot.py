@@ -260,7 +260,8 @@ async def _existing_session(
 
 
 async def _store_session(
-    db: AsyncSession, tenant_id: int, user_id: int, case_id: Optional[int], welcome_text: str
+    db: AsyncSession, tenant_id: int, user_id: int, case_id: Optional[int], welcome_text: str,
+    action: Optional[Dict[str, Any]] = None,
 ) -> CopilotSession:
     """Insert the session with its briefing — unless another request (a second tab) stored one while this one
     was waiting on the model. There is no unique constraint to lean on, so the re-check and the insert run
@@ -271,7 +272,7 @@ async def _store_session(
         session = CopilotSession(case_id=case_id, tenant_id=tenant_id, user_id=user_id)
         db.add(session)
         await db.flush()
-        db.add(CopilotMessage(session_id=session.id, role="assistant", content=welcome_text))
+        db.add(CopilotMessage(session_id=session.id, role="assistant", content=welcome_text, action=action))
     await db.commit()
     return await _existing_session(db, tenant_id, user_id, case_id)
 
@@ -282,6 +283,7 @@ async def _create_session_with_briefing(
     """Create a new copilot session with an AI-generated contextual briefing."""
     # Build case context and generate a contextual welcome
     context = await _build_full_case_context(db, case_id, tenant_id)
+    action = None
 
     if context:
         # Commit (a restart's session drop) and release the DB connection before the slow LLM call, so
@@ -289,10 +291,20 @@ async def _create_session_with_briefing(
         await db.commit()
         service = AIService(tenant_id=tenant_id)
         welcome_text = await service.generate_welcome_briefing(context)
+        # A case the organization profile explains comes with a ready close card. A proposal like any other:
+        # nothing happens until the analyst confirms it, and they can change the outcome and the note first.
+        line = None if str(context.get("status") or "").lower() in ("closed", "resolved") else \
+            await service.profile_explains(context)
+        if line:
+            action = ActionProposal(
+                type="update_case", case_id=case_id, summary="Close as a false positive: the organization profile explains it",
+                params={"status": "closed", "outcome": "false_positive",
+                        "closing_note": f"Expected activity per the organization profile: {line}"},
+            ).model_dump(exclude_none=True, exclude={"case_title", "case_missing", "edited"})
     else:
         welcome_text = "Investigation session started. Ask me anything about this case."
 
-    return await _store_session(db, tenant_id, user_id, case_id, welcome_text)
+    return await _store_session(db, tenant_id, user_id, case_id, welcome_text, action)
 
 
 async def _create_general_session_with_briefing(

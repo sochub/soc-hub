@@ -174,8 +174,9 @@ export default function CopilotActionCard(props: Props) {
     const isWrite = WRITE_ACTIONS.has(action.type);
     const exec = useExecute(props);
     const cancel = useDismiss(props, 'cancelled');
-    const [outcome, setOutcome] = useState('');
-    const [closingNote, setClosingNote] = useState('');
+    // A close proposal may come with an outcome and a note already filled in; the analyst can change both.
+    const [outcome, setOutcome] = useState(typeof action.params.outcome === 'string' ? action.params.outcome : '');
+    const [closingNote, setClosingNote] = useState(typeof action.params.closing_note === 'string' ? action.params.closing_note : '');
     // The edit form's values while "Edit" is on; null shows the proposal as proposed.
     const [draft, setDraft] = useState<Draft | null>(null);
 

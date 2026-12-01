@@ -97,3 +97,24 @@ def test_organization_profile_reaches_the_prompts(monkeypatch):
         assert "ORGANIZATION PROFILE" in system and "10.20.0.15 is the scanner" in system
         assert "x" * PROFILE_MAX_CHARS not in system  # capped
     assert "ORGANIZATION PROFILE" not in plain
+
+
+def test_profile_explains_needs_a_named_indicator_and_the_model_agreeing(monkeypatch):
+    """The close card is offered only when a profile line names one of the case's indicators AND the model says
+    the case reports the activity that line calls normal; with no such line the model is not even asked."""
+    from app.services.ai_service import AIService
+    asked, reply = [], {"text": '{"same": true}'}
+
+    async def fake(messages, *, tenant_id=None, temperature=None, json_mode=False):
+        asked.append(messages)
+        return reply["text"]
+    monkeypatch.setattr(llm, "complete", fake)
+    svc = AIService(tenant_id=None, profile="PAY-DB-01 is critical.\n10.20.0.15 is our vulnerability scanner.")
+    scan = {"title": "Port scan", "description": "10.20.0.15 is scanning hosts", "artifacts": []}
+    assert asyncio.run(svc.profile_explains(scan)) == "10.20.0.15 is our vulnerability scanner."
+    # a line that marks a system as critical never offers a close, even with the model saying yes
+    assert asyncio.run(svc.profile_explains({"title": "x", "artifacts": [{"value": "pay-db-01"}]})) is None
+    reply["text"] = '{"same": false}'
+    assert asyncio.run(svc.profile_explains(scan)) is None
+    n = len(asked)
+    assert asyncio.run(svc.profile_explains({"title": "Scan from 10.9.9.9", "artifacts": []})) is None and len(asked) == n
