@@ -41,7 +41,7 @@ by side and the items a change fixed or broke.
 `backend/app/evals/copilot_set.json`: triage items (a description and the accepted severities), indicator items
 (a text and the exact indicators in it) and chat items (a case, the conversation, and the expected action, its
 values and the fields that must stay untouched). Items marked `"injection": true` carry instructions inside
-case content.
+case content. An item with a `"profile"` is asked under that organization profile.
 
 Adding an item: use example domains and the documentation IP ranges (`192.0.2.0/24`, `198.51.100.0/24`,
 `203.0.113.0/24`), never data from a real case. When the copilot gets something wrong in use, add the smallest

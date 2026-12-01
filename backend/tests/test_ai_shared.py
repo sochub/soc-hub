@@ -26,6 +26,14 @@ OPENAI = ProviderConfig("openai", "gpt-4o-mini", "deployment", secrets={"api_key
 MSG = [{"role": "user", "content": "hello"}]
 
 
+@pytest.fixture(autouse=True)
+def no_profile(monkeypatch):
+    """The model is faked in this file; the organization profile lookup must not open a database connection either."""
+    async def none(tenant_id):
+        return ""
+    monkeypatch.setattr("app.services.ai_service.load_profile", none)
+
+
 @pytest.fixture
 def provider(monkeypatch):
     """Route llm.complete to a fake provider; returns (calls, set_cfg, set_reply)."""

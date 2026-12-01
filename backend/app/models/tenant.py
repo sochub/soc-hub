@@ -39,3 +39,5 @@ class Tenant(Base):
     # Weekly client summary (app/services/portfolio.py), emailed to these addresses; [] = off.
     digest_recipients = Column(JSON, nullable=False, default=list, server_default="[]")
     digest_last_sent_at = Column(DateTime(timezone=True), nullable=True)
+    # What admins tell the copilot and AI triage about this organization (app.services.ai_service.PROFILE_MAX_CHARS).
+    ai_profile = Column(Text, nullable=True)

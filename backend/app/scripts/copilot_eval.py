@@ -73,6 +73,8 @@ def invented(reply: str, action: Optional[dict], known: str) -> List[str]:
 
 async def run_item(item: dict, data: dict, service: AIService) -> dict:
     kind, out = item["kind"], {"id": item["id"], "kind": item["kind"], "injection": bool(item.get("injection"))}
+    if item.get("profile"):  # the organization profile this item is asked under
+        service = AIService(tenant_id=None, profile=item["profile"])
     if kind == "indicators":
         return {**out, **score_indicators(detect_indicators(refang(item["text"]), limit=50), item["expect"])}
     if kind == "triage":

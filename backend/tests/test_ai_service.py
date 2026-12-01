@@ -20,6 +20,14 @@ def fake(monkeypatch):
     monkeypatch.setattr(ai_service.llm, "complete", complete)
     return calls
 
+@pytest.fixture(autouse=True)
+def no_profile(monkeypatch):
+    """The model is faked in this file; the organization profile lookup must not open a database connection either."""
+    async def none(tenant_id):
+        return ""
+    monkeypatch.setattr("app.services.ai_service.load_profile", none)
+
+
 
 def run(c):
     return asyncio.run(c)

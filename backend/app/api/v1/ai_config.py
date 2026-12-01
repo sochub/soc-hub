@@ -9,20 +9,24 @@ from typing import Any, Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Response
-from sqlalchemy import select
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import aws
 from app.ai.config import decrypt_secrets, deployment_config, invalidate, row_to_config, tenant_allowlist
-from app.ai.errors import AIUnavailable
+from app.ai.errors import AIError, AIUnavailable
 from app.ai.llm import describe, test_connection
 from app.ai.providers import ALL_SECRET_FIELDS, SECRET_FIELDS, SSRF_GUARDED, ConfigError, ProviderConfig, build_kwargs, missing_fields
 from app.api import deps
 from app.core.config import settings
+from app.models.case import Case
+from app.models.tenant import Tenant
 from app.models.tenant_ai_config import TenantAIConfig
 from app.models.user import User
 from app.schemas.ai_config import AIConfigIn
+from app.services.ai_service import PROFILE_MAX_CHARS, PROFILE_SUGGESTION_CASES, PROFILE_SUGGESTION_MIN_NOTE, AIService, _unavailable_text
 from app.utils.audit import create_audit_log
 from app.utils.crypto import encrypt
 from app.workflows.ssrf import HTTPS_ONLY, SSRFError, assert_url_allowed
@@ -167,6 +171,53 @@ async def put_config(body: AIConfigIn, db: AsyncSession = Depends(deps.get_db),
     aws.clear_cache(tenant_id)
     _log("save", tenant_id, cfg.provider, "created" if created else "updated")
     return _out(row, await aws.deployment_principal_arn())
+
+
+class ProfileIn(BaseModel):
+    profile: str = Field("", max_length=PROFILE_MAX_CHARS)
+
+
+@router.get("/profile")
+async def get_profile(db: AsyncSession = Depends(deps.get_db), current_user: User = Depends(deps.require_admin),
+                      tenant_id: int = Depends(deps.get_effective_tenant_id)) -> Any:
+    """The organization profile: what the copilot and AI triage are told is normal here."""
+    return {"profile": (await db.get(Tenant, tenant_id)).ai_profile or "", "max_length": PROFILE_MAX_CHARS}
+
+
+@router.put("/profile")
+async def put_profile(body: ProfileIn, db: AsyncSession = Depends(deps.get_db),
+                      current_user: User = Depends(deps.require_admin),
+                      tenant_id: int = Depends(deps.get_effective_tenant_id)) -> Any:
+    """Admins only, and only through here: nothing an alert or a case carries can write the profile."""
+    tenant = await db.get(Tenant, tenant_id)
+    old, new = tenant.ai_profile or "", body.profile.strip()
+    if new != old:
+        tenant.ai_profile = new or None
+        await create_audit_log(db=db, entity_type="ai_profile", entity_id=tenant_id, action="update",
+                               tenant_id=tenant_id, user_id=current_user.id, changes={"from": old, "to": new})
+        await db.commit()
+    return {"profile": new, "max_length": PROFILE_MAX_CHARS}
+
+
+@router.post("/profile/suggestions")
+async def suggest_profile(db: AsyncSession = Depends(deps.get_db), current_user: User = Depends(deps.require_admin),
+                          tenant_id: int = Depends(deps.get_effective_tenant_id)) -> Any:
+    """Additions the AI proposes from recently closed false positives. Nothing is saved: the admin adds the
+    ones they accept to the profile text and saves it through PUT /profile."""
+    rows = (await db.execute(
+        select(Case.id, Case.title, Case.outcome, Case.closing_note)
+        .where(Case.tenant_id == tenant_id, Case.outcome.in_(("false_positive", "legitimate")),
+               func.length(Case.closing_note) >= PROFILE_SUGGESTION_MIN_NOTE)
+        .order_by(Case.resolved_at.desc().nullslast(), Case.id.desc()).limit(PROFILE_SUGGESTION_CASES))).all()
+    await db.close()  # no connection held while the model answers
+    if not rows:
+        return {"suggestions": [], "cases": 0}
+    try:
+        found = await AIService(tenant_id=tenant_id).suggest_profile_additions(
+            [{"title": r.title, "outcome": r.outcome, "closing_note": r.closing_note} for r in rows])
+    except AIError as e:
+        raise HTTPException(status_code=503, detail=_unavailable_text(e))
+    return {"suggestions": found, "cases": len(rows)}
 
 
 @router.post("/config/test")
