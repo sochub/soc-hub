@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,7 +26,7 @@ from app.models.tenant import Tenant
 from app.models.tenant_ai_config import TenantAIConfig
 from app.models.user import User
 from app.schemas.ai_config import AIConfigIn
-from app.services.ai_service import PROFILE_MAX_CHARS, PROFILE_SUGGESTION_CASES, AIService, _unavailable_text
+from app.services.ai_service import PROFILE_MAX_CHARS, PROFILE_SUGGESTION_CASES, PROFILE_SUGGESTION_MIN_NOTE, AIService, _unavailable_text
 from app.utils.audit import create_audit_log
 from app.utils.crypto import encrypt
 from app.workflows.ssrf import HTTPS_ONLY, SSRFError, assert_url_allowed
@@ -207,7 +207,7 @@ async def suggest_profile(db: AsyncSession = Depends(deps.get_db), current_user:
     rows = (await db.execute(
         select(Case.id, Case.title, Case.outcome, Case.closing_note)
         .where(Case.tenant_id == tenant_id, Case.outcome.in_(("false_positive", "legitimate")),
-               Case.closing_note.isnot(None), Case.closing_note != "")
+               func.length(Case.closing_note) >= PROFILE_SUGGESTION_MIN_NOTE)
         .order_by(Case.resolved_at.desc().nullslast(), Case.id.desc()).limit(PROFILE_SUGGESTION_CASES))).all()
     await db.close()  # no connection held while the model answers
     if not rows:

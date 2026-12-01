@@ -279,6 +279,7 @@ NO_REPLY = "No response from AI"  # shown when the model returned no text
 
 PROFILE_SUGGESTIONS = 5  # additions proposed at a time
 PROFILE_SUGGESTION_CHARS = 200
+PROFILE_SUGGESTION_MIN_NOTE = 20  # characters: a shorter closing note ("fp", "nothing") names no benign cause
 PROFILE_SUGGESTION_CASES = 20  # most recent closed false positives read for suggestions
 PROFILE_MAX_CHARS = 4000  # of the organization profile: it rides in every chat and triage prompt
 
@@ -396,7 +397,7 @@ class AIService:
 
         try:
             text = await self._complete([
-                {"role": "system", "content": COPILOT_SYSTEM_PROMPT},
+                {"role": "system", "content": COPILOT_SYSTEM_PROMPT + _profile_block(await self.profile())},
                 {"role": "user", "content": prompt},
             ])
         except AIError:
@@ -434,7 +435,7 @@ class AIService:
 
         try:
             text = await self._complete([
-                {"role": "system", "content": ANALYZE_SYSTEM_PROMPT},
+                {"role": "system", "content": ANALYZE_SYSTEM_PROMPT + _profile_block(await self.profile())},
                 {"role": "user", "content": user_prompt},
             ])
         except AIError as e:
@@ -491,7 +492,7 @@ class AIService:
         )
         try:
             text = await self._complete([
-                {"role": "system", "content": GENERAL_SYSTEM_PROMPT},
+                {"role": "system", "content": GENERAL_SYSTEM_PROMPT + _profile_block(await self.profile())},
                 {"role": "user", "content": prompt},
             ])
         except AIError:
@@ -661,8 +662,11 @@ class AIService:
             "An organization keeps a short profile of what is normal in its environment, so that known benign "
             "activity is not treated as an incident. Below are cases its analysts closed as false positive or "
             "legitimate activity. Propose facts worth adding to the profile: a specific system, account, address, "
-            "tool or schedule that explains a case as benign, in one plain sentence each. Only facts the closing "
-            "notes state; nothing generic, nothing already in the current profile, at most "
+            "tool or schedule that explains a case as benign, in one plain sentence each, written as a standing "
+            "fact about the environment (\"10.20.0.16 is the backup scanner, it runs on Sunday nights\"), never as "
+            "the story of a case. A closing note that only says the case was resolved, remediated, monitored or a "
+            "false positive, without naming what the benign activity was, gives nothing: skip that case. Only "
+            "facts the closing notes state; nothing generic, nothing already in the current profile, at most "
             f"{PROFILE_SUGGESTIONS}. If nothing qualifies, return an empty list.\n"
             'Output ONLY strict JSON: {"additions": ["..."]}\n'
             f"Current profile:\n{(await self.profile()).strip() or '(empty)'}"
@@ -693,13 +697,24 @@ class AIService:
         )
         profile = _profile_block(await self.profile())
         if profile:
-            # Before the output format, with the two rules spelled out: a small model otherwise rates by the title.
+            # The model first answers what the profile says about this case ("profile_match"), then rates it:
+            # asked for the severity straight away, a small model rates by the title and ignores the profile.
             system = (
-                "You triage a new SOC case for an analyst, for the organization described below."
+                "You triage a new SOC case for an analyst, for the organization described below. Given the title, "
+                "description, and any attached indicators, propose a severity, a short list of descriptive tags, "
+                "and 1-3 sentences of immediate next steps."
                 f"{profile}"
-                "Rules: if the case is activity the profile lists as known and benign, the severity is \"info\" "
-                "or \"low\" and next_steps says it matches the profile. If it touches a system or account the "
-                "profile lists as critical, the severity is \"high\" or \"critical\".\n" + system
+                "First look up every address, host, account and domain of the case in the profile, and copy the "
+                "profile line that mentions it into \"profile_match\" (null when none does). Then rate:\n"
+                "- the matching line describes known, expected or benign activity (a scanner, a backup job, a test "
+                "range): severity is \"info\" or \"low\", and next_steps says it matches the organization profile "
+                "and what to confirm;\n"
+                "- the matching line marks a critical system or privileged account: severity is \"high\" or "
+                "\"critical\";\n"
+                "- no matching line: rate the case on its own.\n"
+                "Output ONLY strict JSON, keys in this order: "
+                '{"profile_match": "...", "severity": "critical|high|medium|low|info", "tags": ["..."], '
+                '"next_steps": "..."}'
             )
         indicators = ", ".join(case_data.get("indicator_values") or []) or "(none yet)"
         user = fence(
