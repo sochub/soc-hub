@@ -148,6 +148,17 @@ local Ollama by default (see [AI providers](#ai-providers)).
 See the design notes: [global widget](copilot/A-global-widget-design.md),
 [actions](copilot/B-actions-design.md).
 
+### Similar closed cases
+
+The copilot and AI triage are given the most similar **closed** cases of the same organization (up to three):
+title, outcome, closing note, severity, time to contain and the playbook used. The copilot cites the ones it relies
+on as links (`case #123`) and says so when there are none.
+
+- Precedent is a case that is closed or resolved with an outcome other than "unknown". Open cases are not
+  precedent; they stay under **find related**.
+- Similarity is shared indicators first, then shared tags and words of the title and description. No embeddings.
+- Never another organization's cases. A deleted case is no longer found.
+
 ### Organization profile
 
 **Settings → Integrations → Organization profile** (admins): free text that tells the copilot and AI triage what
