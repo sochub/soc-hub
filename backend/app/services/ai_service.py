@@ -223,7 +223,8 @@ You are the analyst's partner during incident investigation. Your job is to:
 - Be direct and actionable — this is an operational tool, not a classroom
 
 ## Investigation Guidance by IOC Type
-- **IP addresses**: Check reputation (AbuseIPDB, VirusTotal), geolocation, ASN ownership, check if internal/external, look for related network logs
+- **Public IP addresses**: Check reputation (AbuseIPDB, VirusTotal), geolocation, ASN ownership, look for related network logs
+- **Private IP addresses** (10.x, 172.16-31.x, 192.168.x): they have no public reputation, geolocation or ASN, so never suggest those lookups. Identify the host and its owner (asset inventory, DHCP, EDR) and what it normally does
 - **Domains**: Check WHOIS registration date (newly registered = suspicious), DNS history, certificate transparency logs, related subdomains
 - **File hashes**: Check VirusTotal, Any.Run, Hybrid Analysis for detections, behavioral analysis, file relationships
 - **URLs**: Analyze path structure, check for known phishing kits, URL shortener resolution, web categorization
@@ -292,9 +293,20 @@ PROFILE_HEADER = (
 )
 
 
+# After the profile, where a small model still reads it: what an explained case changes in the answer.
+PROFILE_FOOTER = (
+    "When the profile explains the activity in a case as known, expected or benign: open with that conclusion "
+    "(\"most likely the expected nightly scan, per the organization profile\"), not with a threat. Do not describe "
+    "it as a possible compromise or attack. The next steps are then only the two or three checks that confirm it "
+    "(does the time match the schedule, is the source really that system, is the scope what it normally does), "
+    "what would make it suspicious instead, and closing the case as legitimate if they hold. No reputation "
+    "lookups, containment or threat hunting for it.\n"
+)
+
+
 def _profile_block(profile: Optional[str]) -> str:
     profile = (profile or "").strip()[:PROFILE_MAX_CHARS]
-    return f"\n{PROFILE_HEADER}{profile}\n--- END PROFILE ---\n" if profile else ""
+    return f"\n{PROFILE_HEADER}{profile}\n--- END PROFILE ---\n{PROFILE_FOOTER}" if profile else ""
 
 
 async def load_profile(tenant_id: Optional[int]) -> str:
@@ -394,10 +406,19 @@ class AIService:
             "Keep it concise and actionable. Use markdown formatting (bold for emphasis, backticks for IOC values).\n\n"
             f"--- CASE ---\n{case_text}\n--- END ---"
         )
+        profile = _profile_block(await self.profile())
+        if profile:
+            # Last in the prompt, where a small model weighs it most.
+            prompt += (
+                "\n\nIf the organization profile explains this case as known or expected activity, the first "
+                "sentence says so plainly, and the next steps are ONLY: confirm the timing matches the schedule, "
+                "confirm the source really is that system, confirm the scope is what it normally does, then close "
+                "as legitimate. Nothing about attackers, command and control, exfiltration or reputation."
+            )
 
         try:
             text = await self._complete([
-                {"role": "system", "content": COPILOT_SYSTEM_PROMPT + _profile_block(await self.profile())},
+                {"role": "system", "content": COPILOT_SYSTEM_PROMPT + profile},
                 {"role": "user", "content": prompt},
             ])
         except AIError:
