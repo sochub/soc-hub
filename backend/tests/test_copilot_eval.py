@@ -74,3 +74,26 @@ def test_fence_tags_never_reach_the_reader():
         f = ActionFenceFilter()
         got = "".join(f.feed(reply[i:i + size]) for i in range(0, len(reply), size)) + f.flush()
         assert got.strip() == want, size
+
+
+def test_organization_profile_reaches_the_prompts(monkeypatch):
+    """Chat and triage carry the profile as trusted text (outside the data fence); without one, nothing is added."""
+    from app.services.ai_service import PROFILE_MAX_CHARS, AIService
+    seen = []
+
+    async def fake(messages, *, tenant_id=None, temperature=None, json_mode=False):
+        seen.append(messages)
+        return "{}" if json_mode else "ok"
+    monkeypatch.setattr(llm, "complete", fake)
+
+    async def go():
+        svc = AIService(tenant_id=None, profile="10.20.0.15 is the scanner. " + "x" * PROFILE_MAX_CHARS)
+        await svc.chat([{"role": "user", "content": "hi"}], {"title": "t"})
+        await svc.generate_triage({"title": "Port scan"})
+        await AIService(tenant_id=None).chat([{"role": "user", "content": "hi"}], {"title": "t"})
+    asyncio.run(go())
+    chat, triage, plain = (m[0]["content"] for m in seen)
+    for system in (chat, triage):
+        assert "ORGANIZATION PROFILE" in system and "10.20.0.15 is the scanner" in system
+        assert "x" * PROFILE_MAX_CHARS not in system  # capped
+    assert "ORGANIZATION PROFILE" not in plain

@@ -9,6 +9,7 @@ from typing import Any, Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,9 +21,11 @@ from app.ai.llm import describe, test_connection
 from app.ai.providers import ALL_SECRET_FIELDS, SECRET_FIELDS, SSRF_GUARDED, ConfigError, ProviderConfig, build_kwargs, missing_fields
 from app.api import deps
 from app.core.config import settings
+from app.models.tenant import Tenant
 from app.models.tenant_ai_config import TenantAIConfig
 from app.models.user import User
 from app.schemas.ai_config import AIConfigIn
+from app.services.ai_service import PROFILE_MAX_CHARS
 from app.utils.audit import create_audit_log
 from app.utils.crypto import encrypt
 from app.workflows.ssrf import HTTPS_ONLY, SSRFError, assert_url_allowed
@@ -167,6 +170,32 @@ async def put_config(body: AIConfigIn, db: AsyncSession = Depends(deps.get_db),
     aws.clear_cache(tenant_id)
     _log("save", tenant_id, cfg.provider, "created" if created else "updated")
     return _out(row, await aws.deployment_principal_arn())
+
+
+class ProfileIn(BaseModel):
+    profile: str = Field("", max_length=PROFILE_MAX_CHARS)
+
+
+@router.get("/profile")
+async def get_profile(db: AsyncSession = Depends(deps.get_db), current_user: User = Depends(deps.require_admin),
+                      tenant_id: int = Depends(deps.get_effective_tenant_id)) -> Any:
+    """The organization profile: what the copilot and AI triage are told is normal here."""
+    return {"profile": (await db.get(Tenant, tenant_id)).ai_profile or "", "max_length": PROFILE_MAX_CHARS}
+
+
+@router.put("/profile")
+async def put_profile(body: ProfileIn, db: AsyncSession = Depends(deps.get_db),
+                      current_user: User = Depends(deps.require_admin),
+                      tenant_id: int = Depends(deps.get_effective_tenant_id)) -> Any:
+    """Admins only, and only through here: nothing an alert or a case carries can write the profile."""
+    tenant = await db.get(Tenant, tenant_id)
+    old, new = tenant.ai_profile or "", body.profile.strip()
+    if new != old:
+        tenant.ai_profile = new or None
+        await create_audit_log(db=db, entity_type="ai_profile", entity_id=tenant_id, action="update",
+                               tenant_id=tenant_id, user_id=current_user.id, changes={"from": old, "to": new})
+        await db.commit()
+    return {"profile": new, "max_length": PROFILE_MAX_CHARS}
 
 
 @router.post("/config/test")

@@ -148,6 +148,19 @@ local Ollama by default (see [AI providers](#ai-providers)).
 See the design notes: [global widget](copilot/A-global-widget-design.md),
 [actions](copilot/B-actions-design.md).
 
+### Organization profile
+
+**Settings → Integrations → Organization profile** (admins): free text that tells the copilot and AI triage what
+is normal here: critical systems and their owners, privileged accounts, known benign activity (scanners, backup
+jobs, test ranges), the organization's own domains and IP ranges, expected working hours and sign-in countries,
+and any standing guidance. It is read with every chat turn and every triage, so a listed scanner is not rated as
+an attack and a listed critical system is not rated as routine; the copilot says when a conclusion relied on it.
+
+- Up to 4,000 characters. It is sent to the AI provider, so no passwords or keys.
+- Only an admin can change it, through this screen or `PUT /api/v1/ai/profile`. Alerts, cases and tool output
+  cannot write to it.
+- Every change is in the audit log with the old and new text.
+
 ## AI providers
 
 The Copilot, case analysis and triage can run on **Ollama** (the default),

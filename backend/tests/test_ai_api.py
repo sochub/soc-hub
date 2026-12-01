@@ -252,6 +252,23 @@ async def _scenario(monkeypatch, caplog, tested):
                 dumped = json.dumps(row.changes)
                 assert KEY not in dumped and "AIza-other" not in dumped and "s3cr3t" not in dumped, "l secret in audit"
 
+            # p) organization profile: admins only, size-limited, audited, read by the AI service
+            from app.services.ai_service import PROFILE_MAX_CHARS, AIService
+            P = "/api/v1/ai/profile"
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+                assert (await client.get(P)).json() == {"profile": "", "max_length": PROFILE_MAX_CHARS}, "p empty"
+                assert (await client.put(P, json={"profile": "x" * (PROFILE_MAX_CHARS + 1)})).status_code == 422, "p size"
+                r = await client.put(P, json={"profile": " 10.20.0.15 is the scanner \n"})
+                assert r.status_code == 200 and r.json()["profile"] == "10.20.0.15 is the scanner", "p save"
+                assert await AIService(tenant_id=tid).profile() == "10.20.0.15 is the scanner", "p service"
+                log = (await db.execute(select(AuditLog).where(
+                    AuditLog.tenant_id == tid, AuditLog.entity_type == "ai_profile"))).scalars().all()
+                assert [a.changes for a in log] == [{"from": "", "to": "10.20.0.15 is the scanner"}], "p audit"
+                state["role"] = "analyst"
+                assert (await client.get(P)).status_code == 403, "p role read"
+                assert (await client.put(P, json={"profile": "x"})).status_code == 403, "p role write"
+                state["role"] = "admin"
+
             # m) no secrets in any ai_config log line
             assert all(KEY not in m and "AIza-other" not in m and "s3cr3t" not in m for m in ai_lines()), "m secret in log"
         finally:
