@@ -557,3 +557,85 @@ async def run_briefing(now: Optional[datetime] = None) -> int:
                     break
                 done += 1
     return done
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Actions on a brief: the text of a case created from it, and the Slack message that shares it
+
+CASE_ARTIFACTS_MAX = 25
+_MARKUP = re.compile(r"[\\`*_\[\]()<>#|~!]")
+
+
+def case_description(item: BriefItem, source_name: str, ai: Optional[BriefAI]) -> str:
+    """Description of a case created from a brief.
+
+    Case descriptions are shown as plain text, like the ones that come from alerts and emails, so this is plain
+    labelled lines. Feed and model text is still flattened to one line per field with backticks replaced, and the
+    source name on the header line loses its Markdown/HTML control characters, so a field cannot pose as another
+    line of the description."""
+    def inert(text: Optional[str]) -> str:
+        return " ".join((text or "").replace("`", "'").split())
+
+    body = [f"Title: {inert(item.title)}"]
+    if item.url:
+        body.append(f"Original: {inert(item.url)}")
+    if ai is not None and ai.status == "ready":
+        body += ["", f"AI-written brief{f' ({inert(ai.model)})' if ai.model else ''}",
+                 f"What happened: {inert(ai.what_happened)}", f"Why it matters: {inert(ai.why_it_matters)}",
+                 "Lessons learned:", *(f"- {inert(x)}" for x in ai.lessons or [])]
+    if item.summary:
+        body += ["", "Source summary:", inert(item.summary)]
+    header = f"From a security brief: {_MARKUP.sub('', source_name).strip()}, {item.published_at:%Y-%m-%d}"
+    return "\n".join([header, "", *body])
+
+
+def case_artifacts(item: BriefItem) -> List[Tuple[str, str]]:
+    """(type key, value) to add to a case created from this brief: its CVE ids, then its indicators."""
+    pairs = [("other", c) for c in item.cves or []]
+    pairs += [(str(i.get("type") or "other"), str(i.get("value") or "")) for i in item.indicators or []]
+    return [(t, v) for t, v in dict.fromkeys(pairs) if v][:CASE_ARTIFACTS_MAX]
+
+
+SLACK_SECTION_MAX = 2900  # Slack refuses a section text over 3,000 characters
+
+
+def _mrkdwn(text: Optional[str], limit: int = SLACK_SECTION_MAX) -> str:
+    """Untrusted text for a Slack mrkdwn field: single line, escaped (no mentions, links or channel pings),
+    and cut to the limit AFTER escaping, since escaping lengthens it."""
+    from app.workflows.templating import slack_escape  # templating pulls in the workflow sandbox: import lazily
+    s = slack_escape(" ".join((text or "").split()))
+    return s if len(s) <= limit else re.sub(r"&[a-z]{0,3}$", "", s[:limit - 1]) + "…"
+
+
+def slack_share(item: BriefItem, source_name: str, ai: Optional[BriefAI], matched_values: List[str],
+                sharer: str, note: Optional[str]) -> Tuple[str, List[dict]]:
+    """(fallback text, Block Kit blocks) of a brief shared to the organization's own Slack channel."""
+    title = _mrkdwn(item.title, 300)
+    # A link only for a plain http(s) URL that cannot break out of Slack's <url|label> form.
+    link = item.url if http_url(item.url) and not re.search(r"[<>|\s]", item.url) else None
+    head = f"*<{link}|{title}>*" if link else f"*{title}*"
+    meta = f"{_mrkdwn(source_name, 120)}  ·  {item.published_at:%Y-%m-%d}  ·  {_mrkdwn(item.kind, 20)}"
+    blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": f"{head}\n{meta}"}}]
+    if item.cves:
+        blocks.append({"type": "context", "elements": [
+            {"type": "mrkdwn", "text": _mrkdwn(", ".join((item.cves or [])[:10]), 400)}]})
+    if ai is not None and ai.status == "ready":
+        text = (f"*AI-written brief*\n*What happened*\n{_mrkdwn(ai.what_happened, 1200)}\n"
+                f"*Why it matters*\n{_mrkdwn(ai.why_it_matters, 600)}")
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": text[:SLACK_SECTION_MAX]}})
+        lessons = "\n".join(f"• {_mrkdwn(x, 300)}" for x in (ai.lessons or [])[:5])
+        if lessons:
+            blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"*Lessons learned*\n{lessons}"}})
+    elif item.summary:
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": _mrkdwn(item.summary, 600)}})
+    if matched_values:
+        values = ", ".join(_mrkdwn(v.replace("`", "'"), 200) for v in matched_values[:10])
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"*Matches our observables:* {values}"[:SLACK_SECTION_MAX]}})
+    if note and note.strip():
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"*Note:* {_mrkdwn(note, 500)}"}})
+    foot = f"Shared from sochub by {_mrkdwn(sharer, 120)}"
+    base = (settings.FRONTEND_URL or "").rstrip("/")
+    if base:
+        foot += f"  ·  <{base}/briefs|Open Briefs>"
+    blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": foot}]})
+    return f"Security brief: {title}", blocks

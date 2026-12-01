@@ -2,6 +2,7 @@
 
 Every route 404s unless the active organization turned the feature on (`briefs_tenant`).
 """
+import logging
 from datetime import datetime, timezone
 from typing import Any, List, Literal, Optional
 from urllib.parse import urlsplit
@@ -19,13 +20,20 @@ from app.models.artifact import Artifact
 from app.models.case import Case
 from app.models.case_artifact import CaseArtifact
 from app.models.ioc import IOC
-from app.models.brief import KINDS, BriefAI, BriefItem, BriefSource, BriefUserState
+from app.models.artifact import ArtifactType
+from app.models.brief import KINDS, BriefAI, BriefCase, BriefItem, BriefShare, BriefSource, BriefUserState
+from app.models.case import CaseSeverity
+from app.models.slack_integration import SlackIntegration
 from app.models.tenant import Tenant
 from app.models.user import User
-from app.services import briefs
+from app.services import briefs, case_service
+from app.services.slack_service import SlackError, load_integration, slack_call
+from app.tasks.triage import run_case_triage_task
+from app.workflows.events import emit_event
 from app.services.artifact_types import not_private
 from app.utils.audit import create_audit_log
 
+logger = logging.getLogger(__name__)
 Kind = Literal[KINDS]
 UNREAD_BADGE_CAP = 100  # the nav badge shows "99+" past this; counting further is wasted work
 MATCH_CASES = 5  # cases listed per matched value
@@ -78,6 +86,18 @@ class MatchOut(BaseModel):
     ioc: bool = False
 
 
+class CaseLink(BaseModel):
+    id: int
+    title: str
+    status: str
+
+
+class SharedOut(BaseModel):
+    count: int = 0
+    last_at: Optional[datetime] = None
+    channel: Optional[str] = None  # where the last share went
+
+
 class ItemOut(BaseModel):
     id: int
     title: str
@@ -88,6 +108,8 @@ class ItemOut(BaseModel):
     cves: List[str] = []
     indicators: List[Indicator] = []
     matches: List[MatchOut] = []  # always [] when the organization has correlation off
+    cases: List[CaseLink] = []  # cases this organization created from the item
+    shared: SharedOut = SharedOut()  # this organization's shares to Slack
     source: SourceRef
     brief: Optional[BriefOut] = None
     read: bool
@@ -166,9 +188,16 @@ class ItemFilters:
 
 
 def _observables(tenant_id: int):
-    """Lowercased values of the organization's observables: its artifacts (never private-type ones) and IOCs."""
-    return (select(func.lower(Artifact.value)).where(Artifact.tenant_id == tenant_id, not_private())
-            .union(select(func.lower(IOC.value)).where(IOC.tenant_id == tenant_id)))
+    """Lowercased values of the organization's observables, for the BriefItem row of the enclosing query: its
+    artifacts (never private-type ones) and IOCs, EXCEPT those that exist only on a case created from that very
+    brief. Creating a case copies the brief's indicators into it; that is not the organization having seen them
+    before, and must not flag the brief."""
+    own = select(BriefCase.case_id).where(BriefCase.item_id == BriefItem.id, BriefCase.tenant_id == tenant_id)
+    link = select(1).where(CaseArtifact.artifact_id == Artifact.id)
+    elsewhere = or_(~exists(link), exists(link.where(CaseArtifact.case_id.notin_(own))))
+    return (select(func.lower(Artifact.value)).where(Artifact.tenant_id == tenant_id, not_private(), elsewhere)
+            .union(select(func.lower(IOC.value)).where(
+                IOC.tenant_id == tenant_id, or_(IOC.case_id.is_(None), IOC.case_id.notin_(own)))))
 
 
 def _matched(tenant_id: int):
@@ -202,18 +231,30 @@ async def _matches(db: AsyncSession, tenant_id: int, items: List[BriefItem]) -> 
             .where(IOC.tenant_id == tenant_id, func.lower(IOC.value).in_(wanted)))
     found: dict = {}
     for v, case_id, title, ioc in (await db.execute(arts.union_all(iocs))).all():
-        hit = found.setdefault(v, {"cases": {}, "ioc": False})
+        hit = found.setdefault(v, {"cases": {}, "ioc": False, "loose": False})
         hit["ioc"] = hit["ioc"] or ioc
         if case_id is not None:
             hit["cases"][case_id] = title
+        else:
+            hit["loose"] = True  # an observable on no case at all
+    # Cases created from a brief hold a copy of its indicators: they are not a match for that brief (see _observables).
+    own: dict = {}
+    for item_id, case_id in (await db.execute(select(BriefCase.item_id, BriefCase.case_id).where(
+            BriefCase.tenant_id == tenant_id, BriefCase.item_id.in_([i.id for i in items])))).all():
+        own.setdefault(item_id, set()).add(case_id)
     out = {}
     for i in items:
         values = [("cve", c) for c in i.cves or []] + [(x.get("type", "other"), x.get("value", "")) for x in i.indicators or []]
-        out[i.id] = [
-            MatchOut(value=value, type=kind, ioc=found[value.lower()]["ioc"],
-                     cases=[CaseRef(id=cid, title=t) for cid, t in
-                            sorted(found[value.lower()]["cases"].items(), reverse=True)[:MATCH_CASES]])
-            for kind, value in values if value.lower() in found]
+        matches = []
+        for kind, value in values:
+            hit = found.get(value.lower())
+            if not hit:
+                continue
+            cases = {cid: t for cid, t in hit["cases"].items() if cid not in own.get(i.id, ())}
+            if cases or hit["loose"]:
+                matches.append(MatchOut(value=value, type=kind, ioc=hit["ioc"], cases=[
+                    CaseRef(id=cid, title=t) for cid, t in sorted(cases.items(), reverse=True)[:MATCH_CASES]]))
+        out[i.id] = matches
     return out
 
 
@@ -244,11 +285,31 @@ def _scoped(stmt, tenant: Tenant, user: User, f: Optional[ItemFilters] = None):
     return stmt
 
 
+async def _actions(db: AsyncSession, tenant_id: int, item_ids: List[int]) -> tuple:
+    """({item id: [CaseLink]}, {item id: SharedOut}) for one page: this organization's cases and Slack shares."""
+    cases: dict = {}
+    shared: dict = {}
+    if not item_ids:
+        return cases, shared
+    rows = await db.execute(
+        select(BriefCase.item_id, Case.id, Case.title, Case.status)
+        .join(Case, and_(Case.id == BriefCase.case_id, Case.tenant_id == tenant_id))
+        .where(BriefCase.tenant_id == tenant_id, BriefCase.item_id.in_(item_ids)).order_by(Case.id))
+    for item_id, case_id, title, status in rows.all():
+        cases.setdefault(item_id, []).append(CaseLink(id=case_id, title=title, status=getattr(status, "value", status) or "new"))
+    rows = await db.execute(
+        select(BriefShare.item_id, BriefShare.created_at, BriefShare.channel)
+        .where(BriefShare.tenant_id == tenant_id, BriefShare.item_id.in_(item_ids)).order_by(BriefShare.id))
+    for item_id, at, channel in rows.all():  # ascending, so the last row seen is the latest share
+        shared[item_id] = SharedOut(count=shared[item_id].count + 1 if item_id in shared else 1, last_at=at, channel=channel)
+    return cases, shared
+
+
 def _item_out(item: BriefItem, source_name: str, ai: Optional[BriefAI], state: Optional[BriefUserState],
-              matches: List[MatchOut]) -> ItemOut:
+              matches: List[MatchOut], cases: List[CaseLink] = (), shared: Optional[SharedOut] = None) -> ItemOut:
     return ItemOut(id=item.id, title=item.title, summary=item.summary or "", url=item.url,
                    published_at=item.published_at, kind=item.kind, cves=item.cves or [],
-                   indicators=item.indicators or [], matches=matches,
+                   indicators=item.indicators or [], matches=matches, cases=list(cases), shared=shared or SharedOut(),
                    source=SourceRef(id=item.source_id, name=source_name),
                    brief=BriefOut.model_validate(ai) if ai else None,
                    read=bool(state and state.read_at), saved=bool(state and state.saved_at))
@@ -284,7 +345,8 @@ async def list_briefs(
         .order_by(BriefItem.published_at.desc(), BriefItem.id.desc()).offset(skip).limit(limit))
     rows = rows.all()
     matches = await _matches(db, tenant.id, [r[0] for r in rows]) if tenant.briefs_correlate else {}
-    return [_item_out(*row, matches.get(row[0].id, [])) for row in rows]
+    cases, shared = await _actions(db, tenant.id, [r[0].id for r in rows])
+    return [_item_out(*row, matches.get(row[0].id, []), cases.get(row[0].id, ()), shared.get(row[0].id)) for row in rows]
 
 
 @router.get("/unread-count")
@@ -366,6 +428,102 @@ async def brief_now(
         # The provider's own reason can expose infrastructure (hosts, account ids): keep it out of the response.
         raise HTTPException(status_code=503, detail="The AI model is unavailable right now. Ask an admin to check "
                                                     "the AI provider settings, then try again.") from None
+
+
+class CaseFromBrief(BaseModel):
+    title: Optional[str] = Field(None, max_length=500)
+    severity: CaseSeverity = CaseSeverity.MEDIUM
+
+
+@router.post("/{item_id}/case", status_code=201)
+async def create_case_from_brief(
+    item_id: int,
+    body: Optional[CaseFromBrief] = None,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: User = Depends(deps.require_analyst_or_above),
+    tenant: Tenant = Depends(briefs_tenant),
+) -> Any:
+    """Open a case from a brief: its text as the description, its CVE ids and indicators as artifacts.
+    Same creation path as POST /cases/ (owner = the caller, audit, AI triage, `case.created`)."""
+    body = body or CaseFromBrief()
+    item, source_name = await _visible_item(db, tenant, current_user, item_id)
+    ai = (await db.execute(select(BriefAI).where(BriefAI.item_id == item_id, BriefAI.tenant_id == tenant.id))).scalars().first()
+    title = ((body.title or "").strip() or item.title)[:500]
+    case, triage_id = await case_service.create_case_record(db, tenant_id=tenant.id, user_id=current_user.id, data={
+        "title": title, "description": briefs.case_description(item, source_name, ai), "severity": body.severity,
+        "tags": ["brief", item.kind], "source": "brief"})
+    db.add(BriefCase(item_id=item_id, tenant_id=tenant.id, case_id=case.id, created_by=current_user.id))
+    await db.commit()
+    run_case_triage_task.delay(triage_id)
+    emit_event(tenant.id, "case.created", case_id=case.id)
+
+    case_id, added = case.id, 0
+    types = {t.value: t for t in ArtifactType}
+    for kind, value in briefs.case_artifacts(item):
+        try:
+            async with db.begin_nested():  # one bad value is rolled back alone; the case is already committed
+                await case_service.add_artifact_to_case(
+                    db, case=case, artifact_type=types.get(kind, ArtifactType.OTHER), value=value,
+                    description=f"From brief: {source_name}"[:500], user_id=current_user.id,
+                    source="From a security brief")
+            added += 1
+        except Exception as e:
+            logger.warning("brief %s: artifact not added to case %s: %s", item_id, case_id, type(e).__name__)
+    await db.commit()
+    return {"case_id": case_id, "artifacts_added": added}
+
+
+@router.get("/slack")
+async def slack_target(
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: User = Depends(deps.require_analyst_or_above),
+    tenant: Tenant = Depends(briefs_tenant),
+) -> Any:
+    """Where "Share to Slack" would post: whether Slack is connected and the default channel (None = not set)."""
+    integ = (await db.execute(select(SlackIntegration).where(SlackIntegration.tenant_id == tenant.id))).scalars().first()
+    return {"connected": integ is not None, "channel": ((integ.default_channel or "").strip() or None) if integ else None}
+
+
+class ShareIn(BaseModel):
+    note: Optional[str] = Field(None, max_length=500)
+
+
+@router.post("/{item_id}/share/slack")
+async def share_to_slack(
+    item_id: int,
+    body: Optional[ShareIn] = None,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: User = Depends(deps.require_analyst_or_above),
+    tenant: Tenant = Depends(briefs_tenant),
+) -> Any:
+    """Post the brief to the organization's Slack default channel. Sharing again posts again."""
+    item, source_name = await _visible_item(db, tenant, current_user, item_id)
+    integ = (await db.execute(select(SlackIntegration).where(SlackIntegration.tenant_id == tenant.id))).scalars().first()
+    if integ is None:
+        raise HTTPException(status_code=409, detail="Slack is not connected for this organization. An admin can "
+                                                    "connect it in Settings → Integrations → Slack.")
+    channel = (integ.default_channel or "").strip()
+    if not channel:
+        raise HTTPException(status_code=409, detail="No default Slack channel is set. An admin can set one in "
+                                                    "Settings → Integrations → Slack.")
+    ai = (await db.execute(select(BriefAI).where(BriefAI.item_id == item_id, BriefAI.tenant_id == tenant.id))).scalars().first()
+    matches = (await _matches(db, tenant.id, [item])).get(item.id, []) if tenant.briefs_correlate else []
+    text_, blocks = briefs.slack_share(item, source_name, ai, [m.value for m in matches],
+                                       current_user.full_name or current_user.email, (body.note if body else None))
+    try:
+        _, token = await load_integration(db, tenant.id)
+        await slack_call(token, "chat.postMessage", channel=channel, text=text_, blocks=blocks,
+                         unfurl_links=False, unfurl_media=False)
+    except SlackError as e:
+        # Slack's error code (channel_not_found, not_in_channel, ...) helps an admin; its free text is not shown.
+        code = e.code if e.code and e.code.replace("_", "").isalnum() else None
+        raise HTTPException(status_code=502, detail="Slack did not accept the message"
+                            + (f" ({code})." if code else ". Check the Slack connection in Settings → Integrations.")) from None
+    db.add(BriefShare(item_id=item_id, tenant_id=tenant.id, user_id=current_user.id, channel=channel[:120]))
+    await create_audit_log(db=db, entity_type="brief_item", entity_id=item_id, action="brief.shared_to_slack",
+                           tenant_id=tenant.id, user_id=current_user.id, changes={"channel": channel, "title": item.title})
+    await db.commit()
+    return {"channel": channel}
 
 
 # --- Sources (admin) --------------------------------------------------------------------------------------------
