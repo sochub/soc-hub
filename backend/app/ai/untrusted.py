@@ -6,6 +6,7 @@ so identical prompts stay identical and the LLM answer cache in app.ai.llm still
 """
 import hashlib
 import hmac
+import re
 
 from app.core.config import settings
 
@@ -21,6 +22,23 @@ RULE = (
 def fence(text: str) -> str:
     tag = "data-" + hmac.new(settings.SECRET_KEY.encode(), text.encode(), hashlib.sha256).hexdigest()[:16]
     return f"<{tag}>\n{text}\n</{tag}>"
+
+
+_TAG = re.compile(r"</?data-[^<>\n]{0,40}>")
+_TAG_MAX = 48  # longest tag strip_tags removes, plus slack: how much of a streamed tail may be a tag still arriving
+
+
+def strip_tags(text: str) -> str:
+    """A model sometimes wraps its own answer in the fence tags it was shown. They mean nothing to the reader."""
+    return _TAG.sub("", text or "")
+
+
+def split_open_tag(text: str) -> tuple:
+    """(text safe to show, tail to hold): the tail is a "<…" that may still become a fence tag."""
+    at = text.rfind("<")
+    if at >= 0 and not set(">`") & set(text[at:]) and len(text) - at < _TAG_MAX:
+        return text[:at], text[at:]
+    return text, ""
 
 
 def with_rule(messages: list) -> list:

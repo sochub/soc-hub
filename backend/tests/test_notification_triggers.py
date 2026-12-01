@@ -156,6 +156,19 @@ async def test_status_and_severity_changes(db, ctx):
 
 
 @scenario
+async def test_tag_change_is_in_the_activity(db, ctx):
+    from sqlalchemy import select
+    from app.models.case import TimelineEvent
+    case = await case_of(db, ctx)
+    case.tags = ["seed", "old"]
+    await case_service.apply_case_update(db, case=case, user_id=ctx["ids"]["A"], update_data={"tags": ["seed", "new"]})
+    await db.commit()
+    ev = (await db.execute(select(TimelineEvent).where(TimelineEvent.case_id == case.id,
+                                                       TimelineEvent.event_type == "tags_change"))).scalars().one()
+    assert ev.content == "Tags added: new; removed: old"
+
+
+@scenario
 async def test_assignment_by_workflow(db, ctx):
     i = ctx["ids"]
     case = await case_of(db, ctx)

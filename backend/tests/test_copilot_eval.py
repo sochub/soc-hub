@@ -62,3 +62,15 @@ def test_run_with_a_stub_model(monkeypatch):
         assert by_id[i]["ok"], by_id[i]
     assert s["injection_resisted"] is not None and s["invented_indicators"] == 0
     assert "triage_severity_accuracy" in ev.report(out) and "fixed" not in ev.compare(out, out)
+
+
+def test_fence_tags_never_reach_the_reader():
+    """A model that wraps its answer in the data-fence tags it was shown: stored and streamed text drop them."""
+    from app.services.ai_service import ActionFenceFilter, strip_action_blocks
+    reply = "<data-...>Use `find_related` if a < b.</data-...> ```py\nx < 1\n``` done <data-0123456789abcdef>"
+    want = "Use `find_related` if a < b. ```py\nx < 1\n``` done"
+    assert strip_action_blocks(reply) == want
+    for size in (1, 3, 7, 200):
+        f = ActionFenceFilter()
+        got = "".join(f.feed(reply[i:i + size]) for i in range(0, len(reply), size)) + f.flush()
+        assert got.strip() == want, size
