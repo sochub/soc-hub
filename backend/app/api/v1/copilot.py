@@ -491,11 +491,10 @@ def _failure(e: AIError) -> tuple:
         (502, "provider", _unavailable_text(e))
 
 
-async def _close_turn(db: AsyncSession, tenant_id: int, turn: _Turn, service: AIService,
-                      response_text: str) -> CopilotMessageSchema:
-    """Turn the model's first-pass reply into the stored assistant message: action resolution, validation,
-    target case, suggestions. The one place this happens, for the plain and the streaming endpoint alike."""
-    general, case_id, message, history = turn.general, turn.case_id, turn.message, turn.history
+async def resolve_action(service: AIService, *, general: bool, message: str, history: List[Dict[str, str]],
+                         context: Dict[str, Any], response_text: str) -> Optional[Dict[str, Any]]:
+    """The action a turn ends with, from the model's reply and the analyst's own words. No database: the
+    copilot evaluation (app.scripts.copilot_eval) runs this same path."""
     # ---- action resolution -------------------------------------------------
     # Note requests are handled deterministically: the local model is unreliable
     # at echoing the literal note text, so we parse it from the user's message;
@@ -523,7 +522,7 @@ async def _close_turn(db: AsyncSession, tenant_id: int, turn: _Turn, service: AI
         if not action and _looks_actionable(message):
             # Second pass: the local model often forgets the fenced block. It gets the turns just before
             # this message too, so "yes, add it" has something to refer to.
-            action = await service.force_action_extraction(message, turn.context, general=general,
+            action = await service.force_action_extraction(message, context, general=general,
                                                            recent=history[-4:-1])
 
     # Validate any model-proposed note: prefer literal text from the user's
@@ -565,6 +564,16 @@ async def _close_turn(db: AsyncSession, tenant_id: int, turn: _Turn, service: AI
                       if d["value"].lower() not in {f["value"].lower() for f in found}]
         if found:
             action["params"]["artifacts"] = found[:MAX_CASE_ARTIFACTS]
+    return action
+
+
+async def _close_turn(db: AsyncSession, tenant_id: int, turn: _Turn, service: AIService,
+                      response_text: str) -> CopilotMessageSchema:
+    """Turn the model's first-pass reply into the stored assistant message: action resolution, validation,
+    target case, suggestions. The one place this happens, for the plain and the streaming endpoint alike."""
+    general, case_id, message, history = turn.general, turn.case_id, turn.message, turn.history
+    action = await resolve_action(service, general=general, message=message, history=history,
+                                  context=turn.context, response_text=response_text)
 
     if action and action.get("type") in _CASE_ACTIONS:
         target = await _target_case(db, tenant_id, turn.session_id, case_id, message)

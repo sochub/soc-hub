@@ -168,6 +168,12 @@ async def apply_case_update(db: AsyncSession, *, case: Case, update_data: dict, 
         if new_status != CaseStatus.NEW and case.acknowledged_at is None:
             case.acknowledged_at = datetime.now(timezone.utc)
 
+    if "tags" in changes:
+        parts = [f"{label}: {', '.join(map(str, changes['tags'][key]))}"
+                 for label, key in (("added", "added"), ("removed", "removed")) if changes["tags"][key]]
+        db.add(TimelineEvent(case_id=case.id, user_id=user_id, event_type="tags_change",
+                             content="Tags " + "; ".join(parts)))
+
     if "severity" in changes:
         db.add(TimelineEvent(case_id=case.id, user_id=user_id, event_type="severity_change",
                              content=f"Severity changed from {changes['severity']['from']} to {changes['severity']['to']}"

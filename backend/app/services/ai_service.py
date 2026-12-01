@@ -3,7 +3,7 @@ import json
 import re
 import logging
 
-from app.ai import llm
+from app.ai import llm, untrusted
 from app.ai.errors import AIError
 from app.ai.untrusted import fence
 
@@ -63,7 +63,7 @@ def strip_action_blocks(text: str) -> str:
         if start >= pos:
             out.append(text[pos:start])
             pos = end
-    return ("".join(out) + (text or "")[pos:]).strip()
+    return untrusted.strip_tags("".join(out) + (text or "")[pos:]).strip()
 
 
 class ActionFenceFilter:
@@ -93,12 +93,14 @@ class ActionFenceFilter:
             block = self._held[start:end + 3]
             out.append(self._held[:start] + ("" if any(_action_blocks(block)) else block))
             self._held = self._held[end + 3:]
-        return "".join(out)
+        shown, tail = untrusted.split_open_tag("".join(out))
+        self._held = tail + self._held  # a "<data-…" cut by the chunk boundary waits for its ">"
+        return untrusted.strip_tags(shown)
 
     def flush(self) -> str:
         """End of the reply: what is still held, minus an action block the model left unterminated."""
         rest, self._held = self._held, ""
-        return strip_action_blocks(rest) if "```" in rest else rest
+        return strip_action_blocks(rest) if "```" in rest else untrusted.strip_tags(rest)
 
 
 _VALID_SEVERITIES = {"critical", "high", "medium", "low", "info"}

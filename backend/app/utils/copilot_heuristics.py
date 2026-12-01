@@ -253,6 +253,7 @@ _AFFIRMATION = re.compile(r"^\W*(yes|yep|yeah|ok(ay)?|sure|please do|do (it|that
 _RELATED_ASK = re.compile(
     r"\b(related|similar|linked|connected)\b.{0,30}\b(cases?|incidents?)\b|"
     r"\b(cases?|incidents?)\b.{0,40}\b(related|similar|shar(e|es|ed|ing)|same (ioc|indicator|ip|domain|hash|host))|"
+    r"\bother (cases?|incidents?)\b|"
     r"\bcorrelat(e|es|ed|ing|ion)\b|\bseen (this|it|them) (before|elsewhere)\b", re.IGNORECASE)
 
 

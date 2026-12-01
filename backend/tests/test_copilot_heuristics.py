@@ -195,6 +195,8 @@ def test_related_request_and_affirmation():
         assert rel(msg) == "", msg
     assert rel("which cases share hxxp://evil[.]com/x ?") == "http://evil.com/x"
     assert rel("find cases related to 203.0.113.77") == "203.0.113.77"
+    assert rel("find other cases with billing@payrol1.example") == "billing@payrol1.example"
+    assert rel("is this in other incidents?") == ""
     for msg in ("tag this case a data exfiltration", "add a note that we closed the related ticket", "what is this case?"):
         assert rel(msg) is None, msg
     assert is_affirmation("yes do it") and is_affirmation("ok, go ahead") and is_affirmation("Sure")
