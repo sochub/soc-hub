@@ -16,16 +16,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import aws
 from app.ai.config import decrypt_secrets, deployment_config, invalidate, row_to_config, tenant_allowlist
-from app.ai.errors import AIUnavailable
+from app.ai.errors import AIError, AIUnavailable
 from app.ai.llm import describe, test_connection
 from app.ai.providers import ALL_SECRET_FIELDS, SECRET_FIELDS, SSRF_GUARDED, ConfigError, ProviderConfig, build_kwargs, missing_fields
 from app.api import deps
 from app.core.config import settings
+from app.models.case import Case
 from app.models.tenant import Tenant
 from app.models.tenant_ai_config import TenantAIConfig
 from app.models.user import User
 from app.schemas.ai_config import AIConfigIn
-from app.services.ai_service import PROFILE_MAX_CHARS
+from app.services.ai_service import PROFILE_MAX_CHARS, PROFILE_SUGGESTION_CASES, AIService, _unavailable_text
 from app.utils.audit import create_audit_log
 from app.utils.crypto import encrypt
 from app.workflows.ssrf import HTTPS_ONLY, SSRFError, assert_url_allowed
@@ -196,6 +197,27 @@ async def put_profile(body: ProfileIn, db: AsyncSession = Depends(deps.get_db),
                                tenant_id=tenant_id, user_id=current_user.id, changes={"from": old, "to": new})
         await db.commit()
     return {"profile": new, "max_length": PROFILE_MAX_CHARS}
+
+
+@router.post("/profile/suggestions")
+async def suggest_profile(db: AsyncSession = Depends(deps.get_db), current_user: User = Depends(deps.require_admin),
+                          tenant_id: int = Depends(deps.get_effective_tenant_id)) -> Any:
+    """Additions the AI proposes from recently closed false positives. Nothing is saved: the admin adds the
+    ones they accept to the profile text and saves it through PUT /profile."""
+    rows = (await db.execute(
+        select(Case.id, Case.title, Case.outcome, Case.closing_note)
+        .where(Case.tenant_id == tenant_id, Case.outcome.in_(("false_positive", "legitimate")),
+               Case.closing_note.isnot(None), Case.closing_note != "")
+        .order_by(Case.resolved_at.desc().nullslast(), Case.id.desc()).limit(PROFILE_SUGGESTION_CASES))).all()
+    await db.close()  # no connection held while the model answers
+    if not rows:
+        return {"suggestions": [], "cases": 0}
+    try:
+        found = await AIService(tenant_id=tenant_id).suggest_profile_additions(
+            [{"title": r.title, "outcome": r.outcome, "closing_note": r.closing_note} for r in rows])
+    except AIError as e:
+        raise HTTPException(status_code=503, detail=_unavailable_text(e))
+    return {"suggestions": found, "cases": len(rows)}
 
 
 @router.post("/config/test")

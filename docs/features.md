@@ -160,6 +160,9 @@ an attack and a listed critical system is not rated as routine; the copilot says
 - Only an admin can change it, through this screen or `PUT /api/v1/ai/profile`. Alerts, cases and tool output
   cannot write to it.
 - Every change is in the audit log with the old and new text.
+- **Suggest from closed false positives** reads the closing notes of the 20 most recent cases closed as false
+  positive or legitimate and proposes up to five one-line additions. Nothing is saved by the suggestion: an admin
+  adds the ones they accept to the text and saves it.
 
 ## AI providers
 

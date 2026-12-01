@@ -16,6 +16,7 @@ from app.core.security import get_password_hash
 from app.db.session import AsyncSessionLocal, engine
 from app.main import app
 from app.models.audit_log import AuditLog
+from app.models.case import Case
 from app.models.tenant import Tenant
 from app.models.tenant_ai_config import TenantAIConfig
 from app.models.user import User
@@ -264,7 +265,28 @@ async def _scenario(monkeypatch, caplog, tested):
                 log = (await db.execute(select(AuditLog).where(
                     AuditLog.tenant_id == tid, AuditLog.entity_type == "ai_profile"))).scalars().all()
                 assert [a.changes for a in log] == [{"from": "", "to": "10.20.0.15 is the scanner"}], "p audit"
+                # q) suggestions come from this organization's closed false positives; nothing is saved
+                S = P + "/suggestions"
+                assert (await client.post(S)).json() == {"suggestions": [], "cases": 0}, "q none"
+                db.add_all([Case(tenant_id=tid, title="Port scan", status="closed", outcome="false_positive",
+                                 closing_note="10.20.0.16 is the backup scanner"),
+                            Case(tenant_id=tid, title="Real one", status="closed", outcome="true_positive_with_impact",
+                                 closing_note="confirmed"),
+                            Case(tenant_id=tid, title="No note", status="closed", outcome="false_positive")])
+                await db.commit()
+                asked = []
+
+                async def model(messages, *, tenant_id=None, temperature=None, json_mode=False):
+                    asked.append(messages)
+                    return json.dumps({"additions": ["10.20.0.16 is  the backup\nscanner.", "10.20.0.15 is the scanner",
+                                                     "y" * 500, 7, ""]})
+                monkeypatch.setattr("app.ai.llm.complete", model)
+                r = (await client.post(S)).json()
+                assert r["cases"] == 1 and "Port scan" in asked[0][1]["content"] and "Real one" not in asked[0][1]["content"], "q cases"
+                assert r["suggestions"] == ["10.20.0.16 is the backup scanner.", "y" * 200], f"q cleaned {r}"
+                assert (await client.get(P)).json()["profile"] == "10.20.0.15 is the scanner", "q not saved"
                 state["role"] = "analyst"
+                assert (await client.post(S)).status_code == 403, "q role"
                 assert (await client.get(P)).status_code == 403, "p role read"
                 assert (await client.put(P, json={"profile": "x"})).status_code == 403, "p role write"
                 state["role"] = "admin"
@@ -278,6 +300,7 @@ async def _scenario(monkeypatch, caplog, tested):
             tids = ids["tenants"]
             await db.execute(delete(AuditLog).where(AuditLog.tenant_id.in_(tids)))
             await db.execute(delete(TenantAIConfig).where(TenantAIConfig.tenant_id.in_(tids)))
+            await db.execute(delete(Case).where(Case.tenant_id.in_(tids)))
             await db.execute(delete(User).where(User.id.in_(ids["users"])))
             await db.execute(delete(Tenant).where(Tenant.id.in_(tids)))
             await db.commit()
