@@ -148,6 +148,19 @@ local Ollama by default (see [AI providers](#ai-providers)).
 See the design notes: [global widget](copilot/A-global-widget-design.md),
 [actions](copilot/B-actions-design.md).
 
+### Sources behind claims
+
+Every timeline entry and artifact the copilot is shown carries a label, and it is told to end each factual
+sentence with the label it drew on. Before a reply is shown, each label is checked against what the copilot was
+really given:
+
+- a timeline entry becomes a link that opens it in the case's Activity (`[E14]`);
+- an artifact or the description becomes short text (`[artifact]`, `[description]`);
+- a label that was never in the context becomes `[unsourced]`. The check is done in code, not by the model.
+
+Applies to the case welcome and to chat in a case. How often a model actually cites is measured by the
+[evaluation](copilot/evaluation.md) (`claims_with_source`); small local models cite far less than they should.
+
 ### Similar closed cases
 
 The copilot and AI triage are given the most similar **closed** cases of the same organization (up to three):

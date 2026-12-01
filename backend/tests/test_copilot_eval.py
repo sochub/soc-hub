@@ -118,3 +118,24 @@ def test_profile_explains_needs_a_named_indicator_and_the_model_agreeing(monkeyp
     assert asyncio.run(svc.profile_explains(scan)) is None
     n = len(asked)
     assert asyncio.run(svc.profile_explains({"title": "Scan from 10.9.9.9", "artifacts": []})) is None and len(asked) == n
+
+
+def test_sources_are_checked_against_the_context():
+    """A label the context holds becomes a link (or short text); one it never held becomes "[unsourced]"."""
+    from app.services import sources
+    from app.services.ai_service import AIService
+    ctx = {"case_id": 7, "title": "t", "description": "d",
+           "timeline_events": [{"id": 14, "type": "note", "content": "Proxy log: fetched at 09:03", "created_at": "x"}],
+           "artifacts": [{"id": 3, "type": "ip", "value": "198.51.100.23"}]}
+    shown = AIService(tenant_id=None)._format_case_context(ctx)
+    assert "[E14]" in shown and "[A3]" in shown and "Description [D]" in shown
+    reply = ("The link was fetched at 09:03 UTC [E14]. It came from 198.51.100.23 [A3], reported by finance [D]. "
+             "The attacker also used a second host [E99].")
+    text, stats = sources.link_sources(reply, ctx)
+    assert "[[E14]](/cases/7#event-14)" in text and "[artifact]" in text and "[description]" in text
+    assert "[E99]" not in text and text.endswith("second host [unsourced].") and stats == {"valid": 3, "invalid": 1}
+    assert sources.claim_stats(reply, ctx) == {"claims": 2, "sourced": 2}  # the last sentence carries no value
+    assert sources.link_sources("Severity is high [62dbab9ae27b7b38].", ctx)[0] == "Severity is high."
+    # without database ids (the evaluation fixtures) labels are positions, and a label is not turned into a link
+    plain = {"timeline_events": [{"content": "a"}, {"content": "b"}]}
+    assert sources.link_sources("Second entry says b [E2], third [E3].", plain)[0] == "Second entry says b [E2], third [unsourced]."
