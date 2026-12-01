@@ -6,6 +6,7 @@ import logging
 from app.ai import llm, untrusted
 from app.ai.errors import AIError
 from app.ai.untrusted import fence
+from app.services.precedents import format_precedents
 from app.utils.copilot_heuristics import detect_indicators, refang
 
 logger = logging.getLogger(__name__)
@@ -222,6 +223,7 @@ You are the analyst's partner during incident investigation. Your job is to:
 - When suggesting investigation steps, number them and explain *why* each step matters
 - If you identify a potential attack pattern (phishing, lateral movement, C2, data exfil), name it and map it to MITRE ATT&CK techniques when relevant
 - Be direct and actionable — this is an operational tool, not a classroom
+- **Precedent**: when the context lists similar closed cases, use them: say what they turned out to be and what resolved them, and cite each one you rely on as a link, `[case #123](/cases/123)`. They are evidence, not proof: say what must still be checked on this case. What was done on a past case (blocks, resets, containment) has NOT been done on this one: present it as what worked then, to consider now. Never cite a case number that is not in the context. When the context says none were found, say there is no similar closed case when the analyst asks or when it matters
 
 ## Investigation Guidance by IOC Type
 - **Public IP addresses**: Check reputation (AbuseIPDB, VirusTotal), geolocation, ASN ownership, look for related network logs
@@ -394,6 +396,10 @@ class AIService:
                 if desc:
                     line += f" — {_sanitize_text(desc, 200)}"
                 parts.append(line)
+
+        # Precedent: None = not looked up (no section), [] = looked up and nothing similar.
+        if context.get("similar_closed_cases") is not None:
+            parts.append("\n" + format_precedents(context["similar_closed_cases"]))
 
         return fence("\n".join(parts))
 
@@ -756,7 +762,9 @@ class AIService:
             "You triage a new SOC case for an analyst. Given the title, "
             "description, and any attached indicators, propose a severity, a "
             "short list of descriptive tags, and 1-3 sentences of immediate "
-            "next steps.\n"
+            "next steps. When similar closed cases are listed, weigh their outcomes (several false positives of "
+            "the same kind lower the severity, a confirmed incident raises it) and name the case numbers you "
+            "relied on in next_steps.\n"
             "Output ONLY strict JSON: "
             '{"severity": "critical|high|medium|low|info", "tags": ["..."], '
             '"next_steps": "..."}'
@@ -788,6 +796,8 @@ class AIService:
             f"Description: {_sanitize_text(case_data.get('description') or '', 1500)}\n"
             f"Existing tags: {', '.join(case_data.get('tags') or []) or '(none)'}\n"
             f"Attached indicators: {_sanitize_text(indicators, 500)}"
+            + (f"\n{format_precedents(case_data['similar_closed_cases'])}"
+               if case_data.get("similar_closed_cases") is not None else "")
         )
         try:
             text = await self._complete([

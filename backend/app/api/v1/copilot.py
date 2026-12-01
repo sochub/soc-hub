@@ -32,6 +32,7 @@ from app.schemas.copilot_action import (
     ActionDismissRequest, ActionExecuteRequest, ActionProposal, ActionResult, RelatedCase, WRITE_ACTIONS,
     ACTION_TYPES, live_state,
 )
+from app.services import precedents
 from app.utils.audit import create_audit_log
 from app.utils.copilot_heuristics import (
     detect_indicators, extract_note_text, is_note_request, is_declarative_finding,
@@ -239,6 +240,7 @@ async def _build_full_case_context(
             })
         context["artifacts"] = iocs
 
+    context["similar_closed_cases"] = await precedents.similar_closed_cases(db, tenant_id, case_id)
     return context
 
 

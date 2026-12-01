@@ -134,6 +134,10 @@ def test_triage_task_passes_triage_tenant(monkeypatch):
         return False
     monkeypatch.setattr(triage_task, "tenant_deactivated", never)
 
+    async def no_precedents(db, tenant_id, case_id):  # its queries are not in the fake session's sequence
+        return []
+    monkeypatch.setattr(triage_task.precedents, "similar_closed_cases", no_precedents)
+
     triage_row = SimpleNamespace(id=9, case_id=7, tenant_id=42, status="pending", error_message=None)
     case_row = SimpleNamespace(id=7, title="t", description="d", tags=[])
     firsts = [triage_row, case_row]
