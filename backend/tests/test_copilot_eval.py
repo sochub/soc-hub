@@ -8,7 +8,7 @@ from app.ai.providers import ProviderConfig
 from app.models.case import CaseSeverity
 from app.scripts import copilot_eval as ev
 
-ACTIONS = {"create_case", "add_artifact", "add_timeline_note", "update_case", "find_related", None}
+ACTIONS = {"create_case", "add_artifact", "add_timeline_note", "update_case", "find_related", "complete_task", None}
 
 
 def test_set_is_well_formed():
@@ -139,3 +139,17 @@ def test_sources_are_checked_against_the_context():
     # without database ids (the evaluation fixtures) labels are positions, and a label is not turned into a link
     plain = {"timeline_events": [{"content": "a"}, {"content": "b"}]}
     assert sources.link_sources("Second entry says b [E2], third [E3].", plain)[0] == "Second entry says b [E2], third [unsourced]."
+
+
+def test_a_question_never_ends_with_a_volunteered_write(monkeypatch):
+    """The model answers "what next?" with an add_artifact block: nothing is proposed. Asked to complete a task,
+    the task is the analyst's and the evidence the model's."""
+    from app.api.v1.copilot import resolve_action
+    case = ev.load_set()["cases"]["phish_playbook"]
+    block = '```action\n{"type": "%s", "params": %s}\n```'
+    def ask(message, reply):
+        return asyncio.run(resolve_action(None, general=False, message=message, history=[{"role": "user", "content": message}],
+                                          context=case, response_text=reply))
+    assert ask("what should I do next?", block % ("add_artifact", '{"value": "198.51.100.23"}')) is None
+    got = ask("mark the block the sender domain task as done", block % ("complete_task", '{"task": "T22", "evidence": "blocked at 09:50"}'))
+    assert got["params"] == {"task_id": 22, "title": "Block the sender domain", "evidence": "blocked at 09:50"}

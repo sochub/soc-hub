@@ -3,7 +3,7 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, model_validator
 
 # Action types the copilot may propose.
-WRITE_ACTIONS = {"create_case", "add_artifact", "add_timeline_note", "update_case", "apply_playbook"}
+WRITE_ACTIONS = {"create_case", "add_artifact", "add_timeline_note", "update_case", "apply_playbook", "complete_task"}
 READ_ACTIONS = {"find_related"}
 ACTION_TYPES = WRITE_ACTIONS | READ_ACTIONS
 

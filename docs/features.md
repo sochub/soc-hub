@@ -161,6 +161,23 @@ really given:
 Applies to the case welcome and to chat in a case. How often a model actually cites is measured by the
 [evaluation](copilot/evaluation.md) (`claims_with_source`); small local models cite far less than they should.
 
+### The case's playbook
+
+The copilot is given the case's tasks: phase, title, done or open, who it is assigned to, and any recorded result.
+It works for any tasks on the case, whether they came from a built-in playbook, one the organization wrote, or
+were added by hand.
+
+- **What next?** The answer ends with the next open tasks of the current phase (the first phase, in response
+  order, that still has an open task), each by its real title and linked to the task. That line is written by
+  code, so it is right whatever the model said. A task the model mentions by label (`[T12]`) is shown as the
+  task's title and link; a label that is not on the case becomes `[unsourced]`.
+- **Completing a task.** The copilot can propose it as an action card, with the evidence that supports it. Only
+  an open task of this case can be proposed, and nothing is completed until the analyst confirms; the evidence can
+  be edited first and is recorded on the task as its result.
+- **No playbook yet.** The welcome names the organization's published playbook that fits best (by incident
+  category, then by the words of the playbook's name) and offers to apply it as an action card.
+- A question ("what should I do next?") never ends with a write the model volunteered.
+
 ### Similar closed cases
 
 The copilot and AI triage are given the most similar **closed** cases of the same organization (up to three):

@@ -72,7 +72,7 @@ type ItemKind = typeof ITEM_KINDS[number][0];
 export default function CaseDetail() {
     const { id } = useParams();
     const queryClient = useQueryClient();
-    const [activeTab, setActiveTab] = useState<CaseTab>('activity');
+    const [activeTab, setActiveTab] = useState<CaseTab>(() => (/^#task-\d+$/.test(window.location.hash) ? 'tasks' : 'activity'));
     // The Report tab reports unsaved edits; switching away asks first.
     const [reportDirty, setReportDirty] = useState(false);
     const [pendingTab, setPendingTab] = useState<CaseTab | null>(null);
@@ -168,6 +168,7 @@ export default function CaseDetail() {
     if (seenHash !== hash) {
         setSeenHash(hash);
         if (/^#event-\d+$/.test(hash)) selectTab('activity');
+        if (/^#task-\d+$/.test(hash)) selectTab('tasks');  // a task the copilot linked; CaseTasks scrolls to it
     }
 
     const { data: artifacts, isLoading: isLoadingArtifacts } = useQuery({

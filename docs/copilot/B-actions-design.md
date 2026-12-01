@@ -18,6 +18,8 @@ until the user clicks Confirm (reads auto-run).
 | add_artifact | ✅ | current case | reuses non-isolated artifact, links via case_artifacts, timeline event |
 | add_timeline_note | ✅ | current case | event_type='comment' |
 | update_case | ✅ | current case | status / severity / tags. Tags are **added** to the case's tags (de-duplicated), never replaced. Closing asks for an outcome and a closing note on the card |
+| complete_task | ✅ | current case | an open task of the case, checked in code; the evidence (editable) is recorded as the task's result |
+| apply_playbook | ✅ | current case | only the playbook the code matched to the case; offered on the welcome of a case without tasks |
 | find_related | read | active tenant | correlate IOC/artifact values across other cases (auto-runs) |
 
 Writes require analyst-or-above in the active tenant (super_admin ok; viewers blocked),

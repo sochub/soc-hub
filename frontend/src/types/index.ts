@@ -174,6 +174,7 @@ export type CopilotActionType =
   | 'add_timeline_note'
   | 'update_case'
   | 'apply_playbook'
+  | 'complete_task'
   | 'find_related';
 
 export interface CopilotAction {
