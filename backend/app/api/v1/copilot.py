@@ -32,7 +32,7 @@ from app.schemas.copilot_action import (
     ActionDismissRequest, ActionExecuteRequest, ActionProposal, ActionResult, RelatedCase, WRITE_ACTIONS,
     ACTION_TYPES, live_state,
 )
-from app.services import precedents
+from app.services import precedents, sources
 from app.utils.audit import create_audit_log
 from app.utils.copilot_heuristics import (
     detect_indicators, extract_note_text, is_note_request, is_declarative_finding,
@@ -207,6 +207,7 @@ async def _build_full_case_context(
     artifacts = result.scalars().all()
 
     context: Dict[str, Any] = {
+        "case_id": case.id,
         "title": case.title,
         "description": case.description,
         "severity": case.severity.value if case.severity else "unknown",
@@ -221,6 +222,7 @@ async def _build_full_case_context(
         events = []
         for e in timeline:
             events.append({
+                "id": e.id,
                 "type": e.event_type,
                 "content": e.content,
                 "created_at": e.created_at.isoformat() if e.created_at else None,
@@ -233,6 +235,7 @@ async def _build_full_case_context(
         iocs = []
         for a in artifacts:
             iocs.append({
+                "id": a.id,
                 "type": a.artifact_type.value if a.artifact_type else "other",
                 "value": a.value,
                 "description": a.description,
@@ -292,7 +295,7 @@ async def _create_session_with_briefing(
         # concurrent copilot requests can't drain the pool while they wait on the provider.
         await db.commit()
         service = AIService(tenant_id=tenant_id)
-        welcome_text = await service.generate_welcome_briefing(context)
+        welcome_text, _ = sources.link_sources(await service.generate_welcome_briefing(context), context)
         # A case the organization profile explains comes with a ready close card. A proposal like any other:
         # nothing happens until the analyst confirms it, and they can change the outcome and the note first.
         line = None if str(context.get("status") or "").lower() in ("closed", "resolved") else \
@@ -603,6 +606,9 @@ async def _close_turn(db: AsyncSession, tenant_id: int, turn: _Turn, service: AI
             action = None
 
     display_text = strip_action_blocks(response_text)
+    if not general:
+        # Each source label the model wrote is checked against the context; an invented one is marked, not shown.
+        display_text, _ = sources.link_sources(display_text, turn.context or {})
     # A small model often answers an "act on this" turn with nothing but the action (or nothing at all, and the
     # action came from the user's own words): the card is the reply, so don't call that "no response".
     if action and (not display_text or display_text == NO_REPLY):
