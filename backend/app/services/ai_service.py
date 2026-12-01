@@ -299,8 +299,9 @@ PROFILE_FOOTER = (
     "(\"most likely the expected nightly scan, per the organization profile\"), not with a threat. Do not describe "
     "it as a possible compromise or attack. The next steps are then only the two or three checks that confirm it "
     "(does the time match the schedule, is the source really that system, is the scope what it normally does), "
-    "what would make it suspicious instead, and closing the case as legitimate if they hold. No reputation "
-    "lookups, containment or threat hunting for it.\n"
+    "and what would make it suspicious instead. No reputation lookups, containment or threat hunting for it. "
+    "Do not tell the analyst to close the case or which outcome to pick (false positive, legitimate): that "
+    "decision is theirs.\n"
 )
 
 
@@ -412,8 +413,9 @@ class AIService:
             prompt += (
                 "\n\nIf the organization profile explains this case as known or expected activity, the first "
                 "sentence says so plainly, and the next steps are ONLY: confirm the timing matches the schedule, "
-                "confirm the source really is that system, confirm the scope is what it normally does, then close "
-                "as legitimate. Nothing about attackers, command and control, exfiltration or reputation."
+                "confirm the source really is that system, confirm the scope is what it normally does. Nothing "
+                "about attackers, command and control, exfiltration or reputation, and no advice to close the "
+                "case or on its outcome (false positive, legitimate): the analyst decides that."
             )
 
         try:
