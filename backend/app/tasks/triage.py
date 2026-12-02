@@ -8,13 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.worker import celery_app
 from app.ai.errors import AISlotBusy
 from app.db.session import AsyncSessionLocal, engine
-from app.models.case import Case
+from app.models.case import Case, TimelineEvent
 from app.models.case_artifact import CaseArtifact
 from app.models.artifact import Artifact
 from app.models.ioc import IOC
 from app.models.playbook import PlaybookTemplate
 from app.models.case_triage import CaseTriageResult
-from app.services import precedents
+from app.services import checklists, precedents
 from app.services.ai_service import AIService
 from app.services.artifact_types import not_private
 from app.utils.tenant_state import tenant_deactivated
@@ -69,6 +69,22 @@ async def _indicator_values(db: AsyncSession, tenant_id: int, case_id: int) -> L
     return [v for v in [*a.scalars().all(), *i.scalars().all()] if v]
 
 
+# Entries the application writes about its own changes: not evidence of what happened in the incident.
+_SYSTEM_EVENTS = ("status_change", "severity_change", "tags_change", "artifact_added", "artifact_removed",
+                  "ticket_linked", "task")
+
+
+async def _checklist_sources(db: AsyncSession, case: Case, indicator_values: List[str]) -> List[dict]:
+    """What a checklist answer may rest on: the case's title and description, its notes and events (the most
+    recent 30), and its indicators."""
+    events = (await db.execute(select(TimelineEvent.id, TimelineEvent.content).where(
+        TimelineEvent.case_id == case.id, TimelineEvent.event_type.notin_(_SYSTEM_EVENTS))
+        .order_by(TimelineEvent.id.desc()).limit(30))).all()
+    return ([{"kind": "description", "text": f"{case.title or ''}. {case.description or ''}"}]
+            + [{"kind": "event", "id": i, "text": c or ""} for i, c in reversed(events)]
+            + [{"kind": "artifact", "text": v} for v in indicator_values])
+
+
 async def _run(triage_id: int) -> None:
     try:
         await _run_with_session(triage_id)
@@ -103,12 +119,23 @@ async def _run_with_session(triage_id: int) -> None:
 
         try:
             indicator_values = await _indicator_values(db, triage.tenant_id, case.id)
-            generated = await AIService(tenant_id=triage.tenant_id).generate_triage({
+            service = AIService(tenant_id=triage.tenant_id)
+            # The checklist of the incident type is answered first, from the case alone; the verdict then sees
+            # which questions are still unknown.
+            checklist = checklists.match(await checklists.for_tenant(db, triage.tenant_id),
+                                         case.title or "", case.description or "", case.tags or [])
+            if checklist:
+                sources = await _checklist_sources(db, case, indicator_values)
+                answers = await service.answer_checklist(
+                    checklist["questions"], "\n".join(f"{s['kind']}: {s['text']}" for s in sources))
+                triage.checklist = checklists.settle(checklist, answers, sources)
+            generated = await service.generate_triage({
                 "title": case.title,
                 "description": case.description,
                 "tags": case.tags or [],
                 "indicator_values": indicator_values,
                 "similar_closed_cases": await precedents.similar_closed_cases(db, triage.tenant_id, case.id),
+                "checklist": checklists.digest(triage.checklist) if triage.checklist else None,
             })
             if generated is None:
                 triage.status = "failed"

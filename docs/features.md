@@ -20,6 +20,22 @@ the incident report PDF, `PUT /api/v1/cases/{id}`, the `update_case` and `get_ca
 (every change, with the old and new value). The case list filters on `source`, `root_cause` and `avoidable`
 (`not_set` finds cases still missing a root cause or an avoidable answer). The choices come from `GET /api/v1/cases/closure-options`.
 
+## Investigation checklists
+
+A short list of questions per incident type that should be answered before a verdict means much. Built-in lists:
+phishing, stolen credentials, malware, data exposure, suspicious cloud activity and vulnerability exploitation.
+Admins edit them, or add their own types, under Settings → Checklists (plain text: `## Name`, `keywords: a, b`,
+one `- question` per line; the keywords decide which cases a list applies to).
+
+- **AI triage** answers the checklist of the case's type first, from the case's description, notes, events and
+  indicators. Each answer must come with the words of the case it rests on, and the application checks that those
+  words are really there: an answer without evidence found in the case is shown as unknown. The triage panel lists
+  each answered question with its evidence (a link to the note when it came from one), the unanswered ones under
+  "What to check next", and a confidence from how many were answered (all: high; half or more: medium; fewer:
+  low). The severity and next steps are then proposed with the unknowns in view.
+- **Without AI**: on a case's Tasks tab, **Add checklist** adds the questions as identification tasks (never
+  twice). The list that fits the case is marked.
+
 ## Cases & investigation
 
 Create and work security cases with severity/status, tags, a description, attached **artifacts**, **assets** and

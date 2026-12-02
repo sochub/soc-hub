@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, List, Optional
 from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import case as sql_case, cast, func, or_
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +18,7 @@ from app.models.tenant import Tenant
 from app.models.membership import TenantMembership
 from app.models.slack_integration import SlackIntegration
 from app.models.user import User
-from app.services import case_delete, case_service, status_history, task_service
+from app.services import case_delete, case_service, checklists, status_history, task_service
 from app.services.slack_service import SlackError, load_integration
 from app.schemas import case as case_schema
 from app.services.case_service import (
@@ -222,6 +222,57 @@ async def update_closure_options(
                            changes={"root_causes": {"from": before, "to": body.root_causes}})
     await db.commit()
     return {"avoidable": list(AVOIDABLE), "root_causes": body.root_causes}
+
+
+class ChecklistsIn(BaseModel):
+    text: Optional[str] = Field(None, max_length=checklists.MAX_CHARS)  # null or empty = back to the built-in lists
+
+
+def _checklists_out(lists: list, text: Optional[str]) -> dict:
+    return {"types": [{"key": c["key"], "name": c["name"], "questions": c["questions"]} for c in lists],
+            "text": text or checklists.BUILTIN_TEXT, "custom": bool(text)}
+
+
+@router.get("/checklists")
+async def read_checklists(
+    case_id: Optional[int] = Query(None, description="Also say which checklist fits this case."),
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: User = Depends(deps.get_current_active_user),
+    tenant_id: int = Depends(deps.get_effective_tenant_id),
+) -> Any:
+    """The organization's investigation checklists (its own, or the built-in ones), as lists and as editable text."""
+    text = (await db.execute(select(Tenant.checklists).where(Tenant.id == tenant_id))).scalar()
+    lists = await checklists.for_tenant(db, tenant_id)
+    out = _checklists_out(lists, text)
+    if case_id is not None:
+        case = (await db.execute(select(Case).where(Case.id == case_id, Case.tenant_id == tenant_id))).scalars().first()
+        if case is None:
+            raise HTTPException(status_code=404, detail="Case not found")
+        fit = checklists.match(lists, case.title or "", case.description or "", case.tags or [])
+        out["suggested"] = fit["key"] if fit else None
+    return out
+
+
+@router.put("/checklists")
+async def update_checklists(
+    body: ChecklistsIn,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: User = Depends(deps.require_admin),
+    tenant_id: int = Depends(deps.get_effective_tenant_id),
+) -> Any:
+    """Replace the organization's checklists (admins). Empty text restores the built-in ones."""
+    text = (body.text or "").strip() or None
+    try:
+        lists = checklists.parse(text) if text else checklists.BUILTIN
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    tenant = (await db.execute(select(Tenant).where(Tenant.id == tenant_id))).scalars().one()
+    before, tenant.checklists = tenant.checklists, text
+    await create_audit_log(db=db, entity_type="tenant", entity_id=tenant_id, action="checklists_updated",
+                           tenant_id=tenant_id, user_id=current_user.id,
+                           changes={"checklists": {"from": before, "to": text}})
+    await db.commit()
+    return _checklists_out(lists, text)
 
 
 @router.post("/", response_model=case_schema.Case)

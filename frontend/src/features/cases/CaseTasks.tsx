@@ -61,6 +61,14 @@ export default function CaseTasks({ caseId }: { caseId: number }) {
         // follow a task's workflow run until it settles
         refetchInterval: (q) => ((q.state.data as CaseTask[] | undefined) ?? []).some((t) => RUNNING.includes(t.last_run_status ?? '')) ? 3000 : false,
     });
+    const { data: checklists } = useQuery({
+        queryKey: ['checklists', caseId],
+        queryFn: async () => (await api.get('/cases/checklists', { params: { case_id: caseId } })).data as { types: { key: string; name: string }[]; suggested?: string | null },
+    });
+    const addChecklist = useMutation({
+        mutationFn: async (checklistKey: string) => api.post(`/cases/${caseId}/checklist/${checklistKey}`),
+        onSuccess: () => qc.invalidateQueries({ queryKey: key }),
+    });
     const { data: playbooks = [] } = useQuery({
         queryKey: ['playbooks', 'mine'],
         queryFn: async () => (await api.get('/playbooks/')).data as PlaybookSummary[],
@@ -183,6 +191,14 @@ export default function CaseTasks({ caseId }: { caseId: number }) {
                         <Button size="sm" onClick={() => applyId && apply.mutate(Number(applyId))} disabled={!applyId || apply.isPending}>
                             <BookText size={14} aria-hidden /> Apply
                         </Button>
+                        {/* The incident type's questions as tasks: the same list AI triage answers, usable without AI. */}
+                        <Select inputSize="sm" aria-label="Checklist to add" value="" disabled={addChecklist.isPending} className="w-auto"
+                            onChange={(e) => e.target.value && addChecklist.mutate(e.target.value)}>
+                            <option value="">Add checklist…</option>
+                            {(checklists?.types ?? []).map((t) => (
+                                <option key={t.key} value={t.key}>{t.name}{checklists?.suggested === t.key ? ' (fits this case)' : ''}</option>
+                            ))}
+                        </Select>
                     </div>
                 )}
             </div>
