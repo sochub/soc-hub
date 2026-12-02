@@ -8,6 +8,7 @@ from app.ai.errors import AIError
 from app.ai.untrusted import fence
 from app.services import sources
 from app.services import playbook_context
+from app.services.gather import format_gathered
 from app.services.precedents import format_precedents
 from app.utils.copilot_heuristics import detect_indicators, refang
 
@@ -405,6 +406,10 @@ class AIService:
         playbook = playbook_context.format_tasks(context)
         if playbook:
             parts.append(playbook)
+
+        gathered = format_gathered(context.get("gathered"))
+        if gathered:
+            parts.append("\n" + gathered)
 
         # Precedent: None = not looked up (no section), [] = looked up and nothing similar.
         if context.get("similar_closed_cases") is not None:
@@ -809,6 +814,7 @@ class AIService:
             f"Attached indicators: {_sanitize_text(indicators, 500)}"
             + (f"\n{format_precedents(case_data['similar_closed_cases'])}"
                if case_data.get("similar_closed_cases") is not None else "")
+            + (f"\n{format_gathered(case_data['gathered'])}" if case_data.get("gathered") else "")
         )
         try:
             text = await self._complete([

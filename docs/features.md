@@ -193,6 +193,23 @@ were added by hand.
   category, then by the words of the playbook's name) and offers to apply it as an action card.
 - A question ("what should I do next?") never ends with a write the model volunteered.
 
+### Evidence gathered automatically
+
+When a copilot session starts on a case, and when AI triage runs, the application collects by itself what it
+already holds about the case, and hands it to the model:
+
+- **Enrichment**: the stored verdicts of the case's indicators. Indicators never looked up are queued (five per
+  run), through the same queue, kill switch, TLP rule and rate limits as any enrichment.
+- **Related cases** that share an indicator, **alerts** whose title or payload mentions one, **security briefs**
+  that list one (when the organization has brief matching on), and **asset history**: other cases that name the
+  same host or account.
+
+It is done by code, not by the model calling tools, so small local models get it too. It is read-only apart from
+the queued enrichment lookups. Each run has a budget (15 indicators, 4 seconds, 5 rows per kind); what did not
+fit is reported as "not checked". The copilot's welcome ends with a **What I looked at** line. Never another
+organization's data. Device evidence from endpoint tools is described under
+[device evidence](copilot/device-evidence.md).
+
 ### Similar closed cases
 
 The copilot and AI triage are given the most similar **closed** cases of the same organization (up to three):
