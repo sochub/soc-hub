@@ -19,6 +19,8 @@ class CaseTriageOut(BaseModel):
 
     related_case_ids: Optional[List[int]] = None
 
+    checklist: Optional[dict] = None
+
     next_steps_text: Optional[str] = None
     next_steps_status: str
 

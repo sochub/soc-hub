@@ -8,7 +8,8 @@ from app.models.case import Case
 from app.models.case_task import CaseTask
 from app.models.user import User
 from app.schemas.case_task import CaseTaskCreate, CaseTaskUpdate, CaseTaskOut
-from app.services import task_service
+from app.models.case import TimelineEvent
+from app.services import checklists, task_service
 from app.utils.audit import create_audit_log
 
 router = APIRouter()
@@ -151,3 +152,31 @@ async def run_task_workflow(
     advance_run_task.delay(run_id)
     return {"run_id": run_id}
 
+
+
+@router.post("/{case_id}/checklist/{key}", response_model=List[CaseTaskOut])
+async def add_checklist(
+    *,
+    db: AsyncSession = Depends(deps.get_db),
+    case_id: int,
+    key: str,
+    current_user: User = Depends(deps.require_analyst_or_above),
+    tenant_id: int = Depends(deps.get_effective_tenant_id),
+) -> Any:
+    """Add an investigation checklist's questions to the case as identification tasks (a question already on the
+    case is not added twice). No AI involved."""
+    case = await _get_case(db, case_id, tenant_id)
+    checklist = next((c for c in await checklists.for_tenant(db, tenant_id) if c["key"] == key), None)
+    if checklist is None:
+        raise HTTPException(status_code=404, detail="Checklist not found")
+    have = set((await db.execute(select(CaseTask.title).where(CaseTask.case_id == case_id))).scalars())
+    added = [q for q in checklist["questions"] if q not in have]
+    for question in added:
+        await task_service.add_case_task(db, case=case, phase="identification", title=question, description=None,
+                                         user_id=current_user.id)
+    if added:
+        db.add(TimelineEvent(case_id=case.id, user_id=current_user.id, event_type="task",
+                             content=f"Checklist added: **{checklist['name']}** ({len(added)} questions)"))
+    await db.commit()
+    res = await db.execute(select(CaseTask).where(CaseTask.case_id == case_id).order_by(CaseTask.order, CaseTask.id))
+    return await task_service.task_rows(db, res.scalars().all())

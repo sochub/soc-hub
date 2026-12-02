@@ -33,7 +33,7 @@ from app.schemas.copilot_action import (
     ActionDismissRequest, ActionExecuteRequest, ActionProposal, ActionResult, RelatedCase, WRITE_ACTIONS,
     ACTION_TYPES, live_state,
 )
-from app.services import gather, playbook_context, precedents, sources
+from app.services import gather, knowledge, playbook_context, precedents, sources
 from app.utils.audit import create_audit_log
 from app.utils.copilot_heuristics import (
     detect_indicators, extract_note_text, is_note_request, is_declarative_finding,
@@ -253,6 +253,7 @@ async def _build_full_case_context(
     context.update(await playbook_context.load(db, tenant_id, case))
     # Evidence the product already holds, collected by code before the model answers (see services/gather.py).
     context["gathered"] = await gather.gather(db, tenant_id, case_id, queue_enrichment=queue_enrichment)
+    context["kev"] = await knowledge.kev_entries(db, f"{case.title} {case.description} {' '.join(a.value for a in artifacts)}")
     return context
 
 
@@ -305,7 +306,8 @@ async def _create_session_with_briefing(
         # concurrent copilot requests can't drain the pool while they wait on the provider.
         await db.commit()
         service = AIService(tenant_id=tenant_id)
-        welcome_text, _ = sources.link_sources(await service.generate_welcome_briefing(context), context)
+        welcome_text = knowledge.link_refs(await service.generate_welcome_briefing(context), context)
+        welcome_text, _ = sources.link_sources(welcome_text, context)
         # A case the organization profile explains comes with a ready close card. A proposal like any other:
         # nothing happens until the analyst confirms it, and they can change the outcome and the note first.
         line = None if str(context.get("status") or "").lower() in ("closed", "resolved") else \
@@ -641,6 +643,8 @@ async def _close_turn(db: AsyncSession, tenant_id: int, turn: _Turn, service: AI
     display_text = strip_action_blocks(response_text)
     if not general:
         # Each source label the model wrote is checked against the context; an invented one is marked, not shown.
+        # References first: "[T1566]" is a technique unless the case has a task with that label.
+        display_text = knowledge.link_refs(display_text, turn.context or {})
         display_text, _ = sources.link_sources(display_text, turn.context or {})
         if playbook_context.is_next_ask(message) and "#task-" not in display_text:
             line = playbook_context.next_line(turn.context or {})

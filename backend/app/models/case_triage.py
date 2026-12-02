@@ -30,6 +30,9 @@ class CaseTriageResult(Base):
 
     related_case_ids = Column(JSON, nullable=True)  # list[int], display-only
 
+    # The investigation checklist of the incident type, as settled by app.services.checklists.settle.
+    checklist = Column(JSON, nullable=True)
+
     next_steps_text = Column(Text, nullable=True)
     next_steps_status = Column(String, nullable=False, default="proposed")
 

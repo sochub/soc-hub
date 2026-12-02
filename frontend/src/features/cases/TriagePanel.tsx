@@ -157,7 +157,8 @@ export default function TriagePanel({ caseId }: { caseId: number }) {
     const hasPlaybook = triage.playbook_status !== 'dismissed' && !!triage.proposed_playbook_template_id;
     const hasRelated = (triage.related_case_ids?.length ?? 0) > 0;
     const hasNextSteps = triage.next_steps_status !== 'dismissed' && !!triage.next_steps_text;
-    const nothing = !hasSeverityTags && !hasPlaybook && !hasRelated && !hasNextSteps;
+    const checklist = triage.checklist;
+    const nothing = !hasSeverityTags && !hasPlaybook && !hasRelated && !hasNextSteps && !checklist;
 
     return (
         <div className="border-y border-line mb-6">
@@ -190,6 +191,35 @@ export default function TriagePanel({ caseId }: { caseId: number }) {
                             canEdit={canEdit} onConfirm={() => confirmSeverityTags.mutate()}
                             onDismiss={() => setItemStatus.mutate({ field: 'severity_tags', status: 'dismissed' })} />
                     </ItemFrame>
+                )}
+
+                {checklist && (
+                    <div className="py-2.5 border-t border-line first:border-t-0 text-sm">
+                        <p className="text-fg-2">
+                            <span className="font-medium text-fg">{checklist.name} checklist</span>
+                            {' · '}{checklist.answered} of {checklist.total} answered from the case
+                            {' · '}confidence <span className="font-medium text-fg">{checklist.confidence}</span>
+                        </p>
+                        <ul className="mt-1.5 space-y-1">
+                            {checklist.items.filter((i) => i.answer).map((i) => (
+                                <li key={i.question} className="text-fg-2">
+                                    <Check size={12} className="inline mr-1.5 text-emerald-700 dark:text-emerald-300" aria-hidden />
+                                    {i.question} <span className="text-fg">{i.answer}</span>{' '}
+                                    {i.source === 'event' && i.source_id
+                                        ? <Link to={`/cases/${caseId}#event-${i.source_id}`} className="text-xs text-accent hover:underline" title={i.evidence ?? ''}>evidence</Link>
+                                        : <span className="text-xs text-fg-3" title={i.evidence ?? ''}>({i.source}: “{i.evidence}”)</span>}
+                                </li>
+                            ))}
+                        </ul>
+                        {checklist.answered < checklist.total && (
+                            <>
+                                <p className="mt-2 text-fg-3">What to check next (the case does not say):</p>
+                                <ul className="mt-1 space-y-0.5 list-disc pl-5 text-fg-2">
+                                    {checklist.items.filter((i) => !i.answer).map((i) => <li key={i.question}>{i.question}</li>)}
+                                </ul>
+                            </>
+                        )}
+                    </div>
                 )}
 
                 {hasPlaybook && (

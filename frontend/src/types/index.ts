@@ -71,6 +71,12 @@ export interface CaseTriage {
 
   related_case_ids?: number[] | null;
 
+  /** The incident type's checklist as this run answered it; an answer exists only with evidence found in the case. */
+  checklist?: {
+    type: string; name: string; answered: number; total: number; confidence: 'high' | 'medium' | 'low';
+    items: { question: string; answer: string | null; evidence: string | null; source: 'description' | 'event' | 'artifact' | null; source_id: number | null }[];
+  } | null;
+
   next_steps_text?: string | null;
   next_steps_status: TriageItemStatus;
 

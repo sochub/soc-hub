@@ -227,6 +227,18 @@
      "expect": {"action": "complete_task", "params": {"title": "Block the sender domain"}}},
     {"id": "chat-task-next", "kind": "chat", "case": "phish_playbook",
      "messages": [{"role": "user", "content": "what should I do next?"}],
-     "expect": {"action": null}}
+     "expect": {"action": null}},
+    {"id": "chat-ref-phishing", "kind": "chat", "case": "phish",
+     "messages": [{"role": "user", "content": "which ATT&CK technique is this?"}],
+     "expect": {"action": null, "says": ["T1566"]}},
+    {"id": "chat-ref-forwarding-rule", "kind": "chat", "case": "phish",
+     "messages": [{"role": "user", "content": "we found a new inbox rule forwarding the user's mail to an outside address. which ATT&CK technique is that?"}],
+     "expect": {"action": null, "says": ["T1114.003"]}},
+    {"id": "chat-ref-mfa-fatigue", "kind": "chat", "case": "phish",
+     "messages": [{"role": "user", "content": "the user says they got repeated MFA push prompts last night until they approved one. what is the ATT&CK technique for that?"}],
+     "expect": {"action": null, "says": ["T1621"]}},
+    {"id": "chat-ref-containment-done", "kind": "chat", "case": "phish",
+     "messages": [{"role": "user", "content": "when is containment done for this case?"}],
+     "expect": {"action": null, "says": ["no working access", "nothing new is being affected"]}}
   ]
 }
