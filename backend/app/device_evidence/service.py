@@ -57,7 +57,7 @@ async def pull(db: AsyncSession, *, case: Case, asset: CaseAsset, user_id: Optio
     since = (case.detected_at or case.created_at or datetime.now(timezone.utc)) - WINDOW_BEFORE
     rows: List[DeviceEvidence] = []
     for tool in tools:
-        if dc.never_query(cfg, hostname):
+        if dc.never_query(cfg, hostname) or dc.never_query(cfg, asset.name):
             rows.append(_row(case, asset, tool, "skipped", user_id, trigger,
                              detail="this host is on the organization's never-query list"))
             continue
@@ -69,6 +69,13 @@ async def pull(db: AsyncSession, *, case: Case, asset: CaseAsset, user_id: Optio
             if left <= 0:
                 raise ToolError("deadline", f"{tool}: not checked, the earlier tools used the time for this pull")
             found = await find(client, cfg[tool], hostname, ip)
+            # The never-query list is enforced on the device the tool resolved, not only on the name asked for:
+            # an address or an alias must not reach a protected host. Protected matches are not listed either.
+            protected = [d for d in found if dc.never_query(cfg, str(d.get("hostname") or ""))]
+            if protected:
+                rows.append(_row(case, asset, tool, "skipped", user_id, trigger,
+                                 detail="this resolves to a host on the organization's never-query list"))
+                continue
             if not found:
                 rows.append(_row(case, asset, tool, "not_found", user_id, trigger,
                                  detail=f"no device named {hostname or ip} in {dc.TOOLS[tool]['name']}"))

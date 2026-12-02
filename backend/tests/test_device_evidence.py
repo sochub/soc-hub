@@ -288,6 +288,19 @@ def test_pull_is_stored_audited_and_guarded(monkeypatch):
         before = len(tool.calls)
         r = await c.post(f"{base}/cases/{w.case}/assets/{dc_id}/pull", headers=analyst)
         assert r.json()[0]["status"] == "skipped" and len(tool.calls) == before
+        # ... nor reached through its address: the list is enforced on the device the tool resolves
+        tool.routes["GET /api/v1/fleet/hosts"] = lambda q, b: (200, {"hosts": [
+            {"id": 7, "hostname": "dc-01.corp.example", "primary_ip": "10.9.9.9", "status": "online", "platform": "windows"}]
+            if q["page"][0] == "0" else []})
+        async with AsyncSessionLocal() as db:
+            by_ip = CaseAsset(case_id=w.case, tenant_id=w.ta, name="10.9.9.9", asset_type="ip")
+            db.add(by_ip)
+            await db.commit()
+            ip_id = by_ip.id
+        r = await c.post(f"{base}/cases/{w.case}/assets/{ip_id}/pull", headers=analyst)
+        got = r.json()[0]
+        assert got["status"] == "skipped" and got["device"] is None and got["sections"] == [], r.text
+        assert tool.calls[-1][1] == "/api/v1/fleet/hosts"  # only the lookup ran; the device itself was never read
         # another organization cannot read or pull
         assert (await c.get(f"{base}/cases/{w.case}", headers=hdr(w, "admin_b"))).status_code == 404
         assert (await c.post(pull_url, headers=hdr(w, "admin_b"))).status_code == 404

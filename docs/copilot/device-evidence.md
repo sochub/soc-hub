@@ -57,6 +57,8 @@ credential when you want evidence gathering to be unable to change anything by c
   a pull still stores what the tool already holds and says how many queries were not run.
 - **Never-query list**: hosts (or patterns such as `dc-*`) the product never asks about. This is separate from
   the containment "never contain" list: a host protected from containment is still queried unless listed here.
+  The list is enforced on the device the tool resolves as well as on the name asked for, so a protected host
+  cannot be reached through its address or another name.
 - **Offline hosts**: "offline, last seen …" with what the tool already holds; no live query is sent.
 - **Audit log**: every pull, with the asset, tool, result and what was asked.
 
