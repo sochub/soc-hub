@@ -53,4 +53,4 @@ async def load_target_case(nctx: NodeContext, config: dict, *, lock: bool = Fals
 
 
 # register executors
-from app.workflows.nodes import logic, http, cases, alerts, slack, containment, email_ask  # noqa: E402,F401
+from app.workflows.nodes import logic, http, cases, alerts, slack, containment, email_ask, device  # noqa: E402,F401

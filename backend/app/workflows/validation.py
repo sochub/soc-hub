@@ -318,6 +318,18 @@ def _check_node_config(errors: List[dict], node: dict, trigger_type: str) -> Non
                 v = auth.get(k)
                 if isinstance(v, str) and "{{" not in v and not re.fullmatch(r"[a-z0-9-]{2,32}", v):
                     _err(errors, nid, f"auth.{k} must match [a-z0-9-]{{2,32}}")
+    if node["type"] == "http_request" and cfg.get("paginate") not in (None, ""):
+        pg = cfg["paginate"]
+        if not isinstance(pg, dict) or pg.get("mode") not in ("page", "offset", "cursor", "next_url") or not pg.get("items"):
+            _err(errors, nid, "paginate needs mode (page, offset, cursor or next_url) and items")
+        elif pg["mode"] != "next_url" and not pg.get("param"):
+            _err(errors, nid, "paginate.param is required for this mode")
+        elif pg["mode"] in ("cursor", "next_url") and not pg.get("next"):
+            _err(errors, nid, "paginate.next is required for this mode")
+    if node["type"] == "http_request" and cfg.get("on_rate_limit") not in (None, "", "retry"):
+        _err(errors, nid, "on_rate_limit must be empty or retry")
+    if node["type"] == "device_evidence_save" and trigger_type != "manual":
+        _err(errors, nid, "save device evidence needs a manual workflow: it is started for a case asset")
     if node["type"] == "run_workflow":
         if cfg.get("workflow_id") in (None, "") and not str(cfg.get("workflow_name") or "").strip():
             _err(errors, nid, "set the workflow to run (workflow_name or workflow_id)")

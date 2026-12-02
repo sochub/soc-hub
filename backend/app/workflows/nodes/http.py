@@ -6,7 +6,7 @@ import logging
 import re
 import time
 from secrets import token_urlsafe
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import httpx
 import jwt
@@ -61,8 +61,127 @@ def _log_secret_use(tenant_id, names, host, outcome):
     logger.info("secret use tenant=%s names=%s host=%s outcome=%s", tenant_id, sorted(names), host, outcome)  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure -- names/hosts only, never values
 
 
+MAX_TIMEOUT = 60        # a step may wait this long for one answer (a live query on a device takes ~25 s)
+MAX_PAGES = 10
+MAX_RETRY_AFTER = 10    # a 429 asking for longer is left to the step's own retries
+
+
+def _timeout(config: dict) -> float:
+    try:
+        return float(min(max(float(config.get("timeout") or 15), 1), MAX_TIMEOUT))
+    except (TypeError, ValueError):
+        raise NodeError("timeout must be a number of seconds")
+
+
+def _dig(obj, path: str):
+    """A value inside a JSON answer by dotted path; a key that itself contains dots (@odata.nextLink) is tried whole."""
+    if isinstance(obj, dict) and path in obj:
+        return obj[path]
+    for key in path.split("."):
+        obj = obj.get(key) if isinstance(obj, dict) else None
+    return obj
+
+
+def _set_param(url: str, name: str, value) -> str:
+    """The URL with one query parameter set. Done on the text, so secret placeholders elsewhere in it are untouched."""
+    pair = f"{quote(name, safe='$')}={quote(str(value), safe='')}"
+    rx = re.compile(rf"([?&]){re.escape(quote(name, safe='$'))}=[^&#]*")
+    if rx.search(url):
+        return rx.sub(lambda m: m.group(1) + pair, url, count=1)
+    return f"{url}{'&' if '?' in url else '?'}{pair}"
+
+
 @executor("http_request")
 async def run_http(nctx: NodeContext, config: dict) -> dict:
+    """One request, or with `paginate` the pages of a list merged into the first answer.
+
+    paginate: {"mode": "page" | "offset" | "cursor" | "next_url", "items": path of the list in the body,
+               "param": the query parameter to set (not for next_url), "next": path of the cursor or next link,
+               "total": path of the total (offset mode), "page_size": n (page mode: a shorter page is the last),
+               "max_pages": n}
+    Every page goes through the same request code (address guard, secret host binding, auth), a next link is
+    followed only on the host the first request went to, and the answer says how many pages were read and
+    whether more remained (`all_items`, `pages`, `more_pages`)."""
+    first = await _rate_limited(nctx, config)
+    pg = config.get("paginate")
+    if not pg:
+        return first
+    if not isinstance(pg, dict) or pg.get("mode") not in ("page", "offset", "cursor", "next_url") or not pg.get("items"):
+        raise NodeError("paginate needs mode (page, offset, cursor or next_url) and items")
+    body = first.get("body")
+    items = _dig(body, str(pg["items"]))
+    if first.get("status") != 200 or not isinstance(items, list):
+        return first
+    try:
+        max_pages = min(max(int(pg.get("max_pages") or 5), 1), MAX_PAGES)
+        page_size = int(pg.get("page_size") or 0)
+    except (TypeError, ValueError):
+        raise NodeError("paginate.max_pages and paginate.page_size must be numbers")
+    mode, url, param = pg["mode"], str(config["url"]), str(pg.get("param") or "")
+    if mode != "next_url" and not param:
+        raise NodeError("paginate.param is required for this mode")
+    merged, pages, more, last, page_no = list(items), 1, False, body, 0
+    while True:
+        got = _dig(last, str(pg["items"])) or []
+        if mode == "page":
+            nxt = None if (page_size and len(got) < page_size) or not got else True
+        elif mode == "offset":
+            total = _dig(last, str(pg.get("total") or ""))
+            nxt = None if not got or (isinstance(total, int) and len(merged) >= total) else True
+        else:
+            nxt = _dig(last, str(pg.get("next") or "")) or None
+        if not nxt:
+            break
+        if pages >= max_pages:
+            more = True
+            break
+        if mode == "page":
+            page_no += 1
+            base = urlsplit(url).query
+            start = next((int(v) for k, v in parse_qsl(base) if k == param and v.isdigit()), 0)
+            next_url = _set_param(url, param, start + page_no)
+        elif mode == "offset":
+            next_url = _set_param(url, param, len(merged))
+        elif mode == "cursor":
+            next_url = _set_param(url, param, nxt)
+        else:
+            next_url = str(nxt)
+            a, b = urlsplit(next_url), urlsplit(url)
+            if (a.scheme, a.hostname) != (b.scheme, b.hostname):  # a next link is data: never follow it elsewhere
+                more = True
+                break
+        resp = await _rate_limited(nctx, {**config, "url": next_url})
+        last = resp.get("body")
+        if resp.get("status") != 200 or not isinstance(_dig(last, str(pg["items"])), list):
+            more = True
+            break
+        merged += _dig(last, str(pg["items"]))
+        pages += 1
+    out = dict(first)
+    out["all_items"], out["pages"], out["more_pages"] = merged, pages, more
+    return out
+
+
+async def _rate_limited(nctx: NodeContext, config: dict) -> dict:
+    """`on_rate_limit: "retry"`: a 429 waits for Retry-After once (when it is short), and one that persists or
+    asks for longer becomes a retryable failure, so the step's own retries apply. Without it a 429 is returned
+    like any other 4xx, for the workflow to branch on."""
+    out = await _request(nctx, config)
+    if config.get("on_rate_limit") != "retry" or out.get("status") != 429:
+        return out
+    try:
+        wait = float(_header(out, "retry-after") or 1)
+    except ValueError:
+        wait = MAX_RETRY_AFTER + 1  # an HTTP date: leave it to the step's retries
+    if 0 <= wait <= MAX_RETRY_AFTER:
+        await asyncio.sleep(wait)
+        out = await _request(nctx, config)
+        if out.get("status") != 429:
+            return out
+    raise RetryableNodeError("HTTP 429: rate limited")
+
+
+async def _request(nctx: NodeContext, config: dict) -> dict:
     tenant = (await nctx.db.execute(select(Tenant).where(Tenant.id == nctx.run.tenant_id))).scalars().first()
     url = str(config["url"])
     try:
@@ -135,15 +254,15 @@ async def run_http(nctx: NodeContext, config: dict) -> dict:
     outcome = "error"  # also for CancelledError/BaseException: only a completed request is "ok"
     try:
         if dpop_key is None:
-            resp = await _send(url, method, headers, body, pinned_ip, bool(hidden))
+            resp = await _send(url, method, headers, body, pinned_ip, bool(hidden), _timeout(config))
         else:
             # One proof per request. hidden is a fresh dict here (it holds the token), never `used`.
             hidden["dpop:0"] = headers["DPoP"] = _dpop_proof(dpop_key, method, url, ath=ath)
-            resp = await _send(url, method, headers, body, pinned_ip, True)
+            resp = await _send(url, method, headers, body, pinned_ip, True, _timeout(config))
             nonce_hdr = _header(resp, "dpop-nonce")
             if resp["status"] == 401 and "use_dpop_nonce" in _header(resp, "www-authenticate") and nonce_hdr:
                 hidden["dpop:1"] = headers["DPoP"] = _dpop_proof(dpop_key, method, url, nonce=nonce_hdr, ath=ath)
-                resp = await _send(url, method, headers, body, pinned_ip, True)  # exactly one retry
+                resp = await _send(url, method, headers, body, pinned_ip, True, _timeout(config))  # exactly one retry
             if resp["status"] == 401 and "invalid_token" in _header(resp, "www-authenticate"):
                 _TOKENS.pop(token_key, None)  # the next run mints a fresh token
         out = redact(resp, hidden)
@@ -420,7 +539,7 @@ def _sigv4(url, method, headers, body, creds) -> tuple[dict, str, str]:
     return dict(req.headers.items()), body, signature
 
 
-async def _send(url, method, headers, body, pinned_ip, secret=False) -> dict:
+async def _send(url, method, headers, body, pinned_ip, secret=False, timeout: float = 15) -> dict:
     # target / Host / SNI are all built from the URL after substitution
     target, extensions = url, {}
     try:
@@ -443,7 +562,7 @@ async def _send(url, method, headers, body, pinned_ip, secret=False) -> dict:
     async def _fetch():
         buf = bytearray()
         truncated = False
-        async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
             async with client.stream(method, target, headers=headers, extensions=extensions, **kwargs) as resp:
                 async for chunk in resp.aiter_bytes():
                     buf.extend(chunk)
@@ -453,9 +572,9 @@ async def _send(url, method, headers, body, pinned_ip, secret=False) -> dict:
                 return resp.status_code, dict(resp.headers), bytes(buf[:MAX_BODY]), truncated
 
     try:
-        status, resp_headers, raw, truncated = await asyncio.wait_for(_fetch(), timeout=15)
+        status, resp_headers, raw, truncated = await asyncio.wait_for(_fetch(), timeout=timeout)
     except asyncio.TimeoutError:
-        raise RetryableNodeError(f"request to {'<redacted url>' if secret else url} timed out after 15s")
+        raise RetryableNodeError(f"request to {'<redacted url>' if secret else url} timed out after {timeout:g}s")
     except httpx.InvalidURL as e:
         raise NodeError("invalid URL" if secret else f"invalid URL: {e}")
     except httpx.TransportError as e:

@@ -1,42 +1,15 @@
-"""The organization's device evidence settings (tenants.device_sources) and the per-OS query sets.
+"""The organization's device evidence guardrails (tenants.device_sources) and the per-OS query sets.
 
-Which secrets each tool reads (the same names the alert-pull and containment workflows use, so one connection
-serves both) and the read-only scopes it needs are stated here and shown on the settings page.
+The pulls themselves are workflows (the "Device evidence" templates): connections, credentials, retries and run
+history live there. What lives here is what every such workflow must obey, whoever wrote it: the hosts never to
+query, the hourly limit on live queries, and which queries may run on which operating system.
 """
 import fnmatch
 import re
 from typing import Any, Dict, List, Optional
 
 OSES = ("windows", "macos", "linux")
-_HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
-_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
-TOOLS: Dict[str, dict] = {
-    "fleet": {
-        "name": "Fleet", "host_help": "Your Fleet server, host only (fleet.example.com).", "default_host": "",
-        "secrets": ["FLEET_API_TOKEN"],
-        "scopes": "An API-only user with the Observer role (it can read hosts and run the saved read-only queries; "
-                  "it cannot change anything). Bind the secret to your Fleet host.",
-    },
-    "crowdstrike": {
-        "name": "CrowdStrike Falcon", "host_help": "Your Falcon cloud's API host.", "default_host": "api.crowdstrike.com",
-        "secrets": ["FALCON_CLIENT_ID", "FALCON_CLIENT_SECRET"],
-        "scopes": "API client scopes: Hosts (Read) and Alerts (Read). No write scope, no Real Time Response.",
-    },
-    "defender": {
-        "name": "Microsoft Defender for Endpoint", "host_help": "The Defender API host.",
-        "default_host": "api.security.microsoft.com",
-        "secrets": ["DEFENDER_CLIENT_ID", "DEFENDER_CLIENT_SECRET"],
-        "scopes": "Application permissions on WindowsDefenderATP: Machine.Read.All, Alert.Read.All, User.Read.All, "
-                  "Software.Read.All, Vulnerability.Read.All. Bind both secrets to login.microsoftonline.com and "
-                  "the API host. Needs the Entra tenant ID below.",
-    },
-    "sentinelone": {
-        "name": "SentinelOne", "host_help": "Your management console host (usea1-acme.sentinelone.net).",
-        "default_host": "", "secrets": ["S1_API_TOKEN"],
-        "scopes": "A service user with a Viewer role (Endpoints: view, Threats: view). Bind the secret to the console host.",
-    },
-}
 DEFAULT_CAP = 60          # live queries per organization per hour (they run on production devices)
 MAX_CAP = 600
 
@@ -155,29 +128,17 @@ def queries_for(cfg: dict, os_name: str) -> List[dict]:
 def normalise(raw: Optional[dict]) -> Dict[str, Any]:
     """Stored settings with every key present (missing ones at their default)."""
     raw = raw if isinstance(raw, dict) else {}
-    out: Dict[str, Any] = {}
-    for key, tool in TOOLS.items():
-        t = raw.get(key) if isinstance(raw.get(key), dict) else {}
-        out[key] = {"enabled": bool(t.get("enabled")), "host": str(t.get("host") or tool["default_host"])}
-    out["defender"]["azure_tenant_id"] = str((raw.get("defender") or {}).get("azure_tenant_id") or "") \
-        if isinstance(raw.get("defender"), dict) else ""
-    out["never_query"] = [str(p) for p in raw.get("never_query") or [] if isinstance(p, str)][:200]
     cap = raw.get("live_queries_per_hour")
-    out["live_queries_per_hour"] = cap if isinstance(cap, int) and 0 <= cap <= MAX_CAP else DEFAULT_CAP
-    out["queries"] = raw.get("queries") if isinstance(raw.get("queries"), str) and raw.get("queries").strip() else None
-    return out
+    return {
+        "never_query": [str(p) for p in raw.get("never_query") or [] if isinstance(p, str)][:200],
+        "live_queries_per_hour": cap if isinstance(cap, int) and not isinstance(cap, bool) and 0 <= cap <= MAX_CAP else DEFAULT_CAP,
+        "queries": raw["queries"] if isinstance(raw.get("queries"), str) and raw["queries"].strip() else None,
+    }
 
 
 def validate(body: dict) -> Dict[str, Any]:
     """Settings as an admin saved them, checked. Raises ValueError with a readable reason."""
     cfg = normalise(body)
-    for key, tool in TOOLS.items():
-        host = cfg[key]["host"] = cfg[key]["host"].strip().lower().rstrip(".")
-        if cfg[key]["enabled"] and not _HOST.match(host):
-            raise ValueError(f"{tool['name']}: enter the host name only, without https:// or a path")
-    if cfg["defender"]["enabled"] and not _UUID.match(cfg["defender"]["azure_tenant_id"].strip().lower()):
-        raise ValueError("Microsoft Defender for Endpoint: the Entra tenant ID is a GUID")
-    cfg["defender"]["azure_tenant_id"] = cfg["defender"]["azure_tenant_id"].strip().lower()
     cfg["never_query"] = [p.strip().lower() for p in cfg["never_query"] if p.strip()]
     if any(len(p) > 253 for p in cfg["never_query"]):
         raise ValueError("a never-query entry is a host name or a pattern like fin-*")

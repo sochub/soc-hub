@@ -3,7 +3,6 @@ from sqlalchemy.sql import func
 
 from app.db.base_class import Base
 
-TOOLS = ("fleet", "crowdstrike", "defender", "sentinelone")
 # ok: evidence stored · offline: the device is known but not reachable now (what the tool already holds is stored)
 # ambiguous: more than one device matched · not_found · error · skipped (never-query list, hourly cap)
 STATUSES = ("ok", "offline", "ambiguous", "not_found", "error", "skipped")
@@ -18,7 +17,8 @@ class DeviceEvidence(Base):
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
     case_id = Column(Integer, ForeignKey("cases.id", ondelete="CASCADE"), nullable=False, index=True)
     asset_id = Column(Integer, ForeignKey("case_assets.id", ondelete="CASCADE"), nullable=False, index=True)
-    tool = Column(String(16), nullable=False)
+    tool = Column(String(40), nullable=False)       # the tool's name as the workflow gives it ("Fleet")
+    run_id = Column(Integer, ForeignKey("workflow_runs.id", ondelete="SET NULL"), nullable=True)  # the run that pulled it
     status = Column(String(16), nullable=False)
     device = Column(JSON, nullable=True)     # {id, hostname, os, os_version, last_seen, user, healthy, ...}
     sections = Column(JSON, nullable=False, default=list)  # [{title, rows: [..], truncated: bool}]

@@ -1,61 +1,43 @@
-"""Device evidence from endpoint tools. No live tenant: each tool answers from responses written from its published
-API. Covered: identify by name then address, ambiguous and not found, per-OS queries, offline hosts, paging,
-retries, rate limits, authorisation errors, the never-query list, the hourly cap, storage and the audit log."""
+"""Device evidence as workflows. No live tenant: the four templates run through the real workflow engine against
+tool answers written from each vendor's published API. Covered: identify (exact name, not a prefix), not found,
+ambiguous, offline, per-OS queries within the hourly limit, every paging scheme, retries, rate limits, a failed
+read that does not lose the rest, the never-query list (by name and by resolved device), storage and audit."""
 import asyncio
-import json
-from datetime import datetime, timezone
+import secrets
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
-from app.db.session import AsyncSessionLocal
+import app.tasks.workflows as tw
+from app.core.security import get_password_hash
+from app.db.session import AsyncSessionLocal, engine
 from app.device_evidence import config as dc
-from app.device_evidence import http as dhttp
-from app.device_evidence import sources
-from app.device_evidence.http import Client, ToolError
+from app.device_evidence import service
 from app.models.audit_log import AuditLog
+from app.models.case import Case
 from app.models.case_asset import CaseAsset
 from app.models.device_evidence import DeviceEvidence
 from app.models.tenant import Tenant
 from app.models.tenant_secret import TenantSecret
-from app.device_evidence import service
+from app.models.user import User
+from app.models.workflow import Workflow, WorkflowRun
 from app.utils.crypto import encrypt
+from app.workflows import runtime
+from app.workflows import templates as tpl
+from app.workflows.nodes import RetryableNodeError
+from app.workflows.nodes import device as dev
+from app.workflows.nodes import http as wfhttp
 from tests.audit_fixtures import hdr, run
 
-SINCE = datetime(2026, 11, 20, tzinfo=timezone.utc)
-
-
-class Tool:
-    """A scripted endpoint tool: routes map "METHOD path" to a function of (query, body) -> (status, json[, headers])."""
-
-    def __init__(self, routes):
-        self.routes, self.calls, self.slept = routes, [], []
-
-    async def __call__(self, method, url, headers, body, timeout):
-        parts = urlsplit(url)
-        self.calls.append((method, parts.path, parse_qs(parts.query), headers, timeout))
-        answer = self.routes[f"{method} {parts.path}"](parse_qs(parts.query), body)
-        status, data, *rest = answer
-        return status, (rest[0] if rest else {}), json.dumps(data).encode()
-
-    async def sleep(self, seconds):
-        self.slept.append(seconds)
-
-
-class Secrets(Client):
-    """A client whose secrets and address check need no database."""
-
-    async def secret(self, name, host):
-        return f"value-of-{name}"
-
-
-def client(tool, name="fleet", seconds=40.0):
-    return Secrets(None, 1, name, seconds=seconds, transport=tool, sleep=tool.sleep)
-
-
-def go(coro):
-    return asyncio.run(coro)
+PARAMS = {"FLEET_HOST": "fleet.example.com", "FALCON_API_HOST": "api.eu-1.crowdstrike.com",
+          "AZURE_TENANT_ID": "11111111-2222-3333-4444-555555555555", "DEFENDER_API_HOST": "api.security.microsoft.com",
+          "S1_CONSOLE": "usea1-acme.sentinelone.net"}
+SECRETS = {"FLEET_API_TOKEN": ["fleet.example.com"], "FALCON_CLIENT_ID": ["api.eu-1.crowdstrike.com"],
+           "FALCON_CLIENT_SECRET": ["api.eu-1.crowdstrike.com"], "S1_API_TOKEN": ["usea1-acme.sentinelone.net"],
+           "DEFENDER_CLIENT_ID": ["login.microsoftonline.com", "api.security.microsoft.com"],
+           "DEFENDER_CLIENT_SECRET": ["login.microsoftonline.com", "api.security.microsoft.com"]}
+TEMPLATES = ("device-evidence-fleet", "device-evidence-crowdstrike", "device-evidence-defender", "device-evidence-sentinelone")
 
 
 def test_query_sets_are_per_os_and_read_only():
@@ -63,8 +45,7 @@ def test_query_sets_are_per_os_and_read_only():
         assert all(os_name in q["platforms"] and q["sql"].lower().startswith("select") for q in dc.queries_for({}, os_name))
     windows = {q["name"] for q in dc.queries_for({}, "windows")}
     assert {"Services", "Scheduled tasks", "Run keys"} <= windows and "Systemd units" not in windows
-    assert "Launch agents and daemons" in {q["name"] for q in dc.queries_for({}, "macos")}
-    assert dc.queries_for({}, "other") == []
+    assert "Launch agents and daemons" in {q["name"] for q in dc.queries_for({}, "macos")} and dc.queries_for({}, "other") == []
     own = "## Mine | linux\nSELECT 1"
     assert [q["name"] for q in dc.queries_for({"queries": own}, "linux")] == ["Mine"] and dc.queries_for({"queries": own}, "windows") == []
     for bad in ("## X | solaris\nSELECT 1", "## X | linux\nDROP TABLE x", "## X | linux\nSELECT 1; SELECT 2", "SELECT 1"):
@@ -73,240 +54,279 @@ def test_query_sets_are_per_os_and_read_only():
     assert dc.os_family("darwin") == "macos" and dc.os_family("Windows10") == "windows" and dc.os_family("ubuntu") == "linux"
     cfg = dc.validate({"never_query": ["DC-*", "pay-db-01"]})
     assert dc.never_query(cfg, "dc-01.corp.example") and dc.never_query(cfg, "PAY-DB-01") and not dc.never_query(cfg, "ws-12")
-    with pytest.raises(ValueError):
-        dc.validate({"fleet": {"enabled": True, "host": "https://fleet.example.com/x"}})
 
 
-def test_client_retries_rate_limits_and_errors():
-    answers = iter([(503, {}), (200, {"ok": 1})])
-    tool = Tool({"GET /x": lambda q, b: next(answers)})
-    assert go(client(tool).request("GET", "https://fleet.example.com/x", what="x")) == {"ok": 1}
-    assert len(tool.calls) == 2 and tool.slept == [dhttp.BACKOFF[0]]  # one retry after a 5xx
-
-    answers = iter([(429, {}, {"Retry-After": "2"}), (200, {"ok": 2})])
-    tool = Tool({"GET /x": lambda q, b: next(answers)})
-    assert go(client(tool).request("GET", "https://fleet.example.com/x", what="x")) == {"ok": 2} and tool.slept == [2.0]
-
-    cases = [((429, {}, {"Retry-After": "600"}), "rate_limited", 1),   # asked to wait too long: give up now
-             ((401, {"message": "bad token abc123"}), "auth", 1),      # not retried
-             ((400, {}), "bad_response", 1),
-             ((500, {}), "unavailable", dhttp.ATTEMPTS)]               # retried to the limit
-    for answer, kind, calls in cases:
-        tool = Tool({"GET /x": lambda q, b, a=answer: a})
-        with pytest.raises(ToolError) as e:
-            go(client(tool).request("GET", "https://fleet.example.com/x?token=s3cret", what="hosts"))
-        assert e.value.kind == kind and len(tool.calls) == calls, kind
-        assert "s3cret" not in str(e.value) and "abc123" not in str(e.value)  # no URL query, no provider text
-    assert go(client(Tool({"GET /x": lambda q, b: (404, {})})).request("GET", "https://f.example.com/x", what="x", missing_ok=True)) is None
-    with pytest.raises(ToolError) as e:
-        go(client(Tool({}), seconds=-1).request("GET", "https://f.example.com/x", what="x"))
-    assert e.value.kind == "deadline"
-    with pytest.raises(ToolError):
-        go(client(Tool({})).request("GET", "http://f.example.com/x", what="x"))  # https only
+def test_evidence_is_cut_to_size_and_names_match_exactly():
+    assert dev._same_host("WS-12.corp.example", "ws-12") and dev._same_host("ws-12", "WS-12.corp.example")
+    assert not dev._same_host("ws-120.corp.example", "ws-12") and not dev._same_host(None, "ws-12")
+    s = dev._section({"title": "T", "rows": [{"threatInfo": {"threatName": "x" * 999}, "indicators": [{"description": "a"}, {"description": "b"}]}] * 80,
+                      "keys": ["threatInfo.threatName", "indicators.description"]})
+    assert len(s["rows"]) == dev.ROWS and s["truncated"] and len(s["rows"][0]["threatName"]) == dev.CELL
+    assert s["rows"][0]["description"] == "a, b" and dev._section({"rows": []}) is None
+    got = dev._query_sections({"step": "run", "rows": "rows", "queries": [{"name": "Processes"}, {"name": "Cron"}, {"name": "Rpm"}], "results": [
+        {"index": 0, "steps": {"run": {"status": 200, "body": {"rows": [{"pid": "1"}]}}}},
+        {"index": 1, "steps": {"run": {"status": 200, "body": {"error": "no such table: crontab; DROP"}}}},
+        {"index": 2, "steps": {"run": {"error": "request failed"}}}]})
+    assert [(x["title"], len(x["rows"])) for x in got] == [("Processes", 1), ("Cron", 0), ("Rpm", 0)]
+    assert "could not run this query" in got[1]["note"] and "DROP" not in got[1]["note"] and "could not be run" in got[2]["note"]
 
 
-def _fleet(online=True, hosts=None):
-    host = {"id": 7, "hostname": "ws-12.corp.example", "platform": "ubuntu", "os_version": "Ubuntu 24.04",
-            "status": "online" if online else "offline", "seen_time": "2026-11-20T09:00:00Z", "primary_ip": "10.1.2.3",
-            "hardware_serial": "SN1"}
-    pages = {"0": hosts if hosts is not None else [host], "1": []}
-    software = {"0": {"software": [{"name": "openssl", "version": "3.0.1", "vulnerabilities": [{"cve": "CVE-2026-0001"}]}],
-                      "meta": {"has_next_results": True}},
-                "1": {"software": [{"name": "curl", "version": "8.0", "vulnerabilities": []}], "meta": {"has_next_results": False}}}
-    return Tool({
-        "GET /api/v1/fleet/hosts": lambda q, b: (200, {"hosts": pages[q["page"][0]]}),
-        "GET /api/v1/fleet/hosts/7": lambda q, b: (200, {"host": {"policies": [{"name": "Disk encrypted", "response": "fail"},
-                                                                               {"name": "Firewall on", "response": "pass"}]}}),
-        "GET /api/v1/fleet/hosts/7/software": lambda q, b: (200, software[q["page"][0]]),
-        "POST /api/v1/fleet/hosts/7/query": lambda q, b: (
-            (200, {"error": "no such table: rpm_packages"}) if "rpm_packages" in b["query"]
-            else (200, {"status": "online", "rows": [{"pid": "1", "name": "systemd"}]})),
-    })
+class Tools:
+    """Scripted endpoint tools: routes map (host, "METHOD path") to a function of (query, body) -> (status, body[, headers])."""
+
+    def __init__(self):
+        self.calls, self.fail_once = [], set()
+        self.routes = {}
+
+    async def send(self, url, method, headers, body, pinned_ip, secret=False, timeout=15):
+        parts = urlsplit(url)
+        key = (parts.hostname, f"{method} {parts.path}")
+        self.calls.append((parts.hostname, method, parts.path, parse_qs(parts.query), headers, timeout))
+        if key in self.fail_once:  # a timeout or 5xx: the engine tries the step again
+            self.fail_once.discard(key)
+            raise RetryableNodeError("HTTP 503 from <redacted url>")
+        if key not in self.routes:
+            return {"status": 404, "headers": {}, "body": {}}
+        status, data, *rest = self.routes[key](parse_qs(parts.query), body)
+        if status >= 500:
+            raise RetryableNodeError(f"HTTP {status} from <redacted url>")
+        return {"status": status, "headers": rest[0] if rest else {}, "body": data}
+
+    def paths(self, host):
+        return [c[2] for c in self.calls if c[0] == host]
 
 
-def test_fleet_identify_page_and_query_by_os():
-    tool = _fleet()
-    c, cfg = client(tool), {"host": "fleet.example.com"}
-    found = go(sources.fleet_find(c, cfg, "WS-12", None))
-    assert [(d["id"], d["os"], d["online"]) for d in found] == [(7, "linux", True)]
-    assert tool.calls[0][3]["Authorization"] == "Bearer value-of-FLEET_API_TOKEN"
-    queries = dc.queries_for({}, "linux")
-    sections, names, live = go(sources.fleet_evidence(c, cfg, found[0], SINCE, queries))
-    by = {s["title"]: s for s in sections}
-    assert [r["name"] for r in by["Policies failing"]["rows"]] == ["Disk encrypted"]
-    assert [r["name"] for r in by["Software with known vulnerabilities"]["rows"]] == ["openssl", "curl"]  # two pages read
-    assert live == len(queries) and by["Systemd units"]["rows"] == [{"pid": "1", "name": "systemd"}]
-    assert "could not run this query" in by["Installed packages (rpm)"]["note"]  # one failing query loses nothing else
-    sent = [json.dumps(c_[2]) for c_ in tool.calls]
-    asked = [call for call in tool.calls if call[1].endswith("/query")]
-    assert len(asked) == len(queries) and all(call[4] == sources.LIVE_QUERY_TIMEOUT for call in asked) and sent
-    # an offline host: what Fleet already holds, and no live query at all
-    tool = _fleet(online=False)
-    c = client(tool)
-    device = go(sources.fleet_find(c, cfg, "ws-12", None))[0]
-    sections, _, live = go(sources.fleet_evidence(c, cfg, device, SINCE, queries))
-    assert live == 0 and not [call for call in tool.calls if call[1].endswith("/query")] and len(sections) == 2
-    # found by address when the name matches nothing
-    tool = _fleet()
-    assert [d["id"] for d in go(sources.fleet_find(client(tool), cfg, "other-name", "10.1.2.3"))] == [7]
-
-
-def test_crowdstrike_token_paging_and_alerts():
-    ids = [f"aid{i}" for i in range(150)]
-    tool = Tool({
-        "POST /oauth2/token": lambda q, b: (200, {"access_token": "tok", "expires_in": 1799}),
-        "GET /devices/queries/devices/v1": lambda q, b: (200, {"resources": ["aid1"], "meta": {"pagination": {"total": 1}}}),
-        "POST /devices/entities/devices/v2": lambda q, b: (200, {"resources": [{
-            "device_id": "aid1", "hostname": "WS-12", "platform_name": "Windows", "os_version": "Windows 11",
-            "last_seen": "2026-11-20T09:00:00Z", "local_ip": "10.1.2.3", "status": "normal"}]}),
-        "GET /alerts/queries/alerts/v2": lambda q, b: (200, {
-            "resources": ids[int(q["offset"][0]):int(q["offset"][0]) + 100], "meta": {"pagination": {"total": 150}}}),
-        "POST /alerts/entities/alerts/v2": lambda q, b: (200, {"resources": [{
-            "created_timestamp": "2026-11-20T09:03:00Z", "display_name": "Suspicious PowerShell", "severity_name": "High",
-            "cmdline": "powershell -enc AAAA", "parent_details": {"filename": "winword.exe"},
+def _tools():
+    t = Tools()
+    fleet, falcon, mde, s1 = PARAMS["FLEET_HOST"], PARAMS["FALCON_API_HOST"], PARAMS["DEFENDER_API_HOST"], PARAMS["S1_CONSOLE"]
+    ws12 = {"id": 7, "hostname": "ws-12.corp.example", "platform": "ubuntu", "os_version": "Ubuntu 24.04", "status": "online",
+            "seen_time": "2026-11-20T09:00:00Z", "primary_ip": "10.1.2.3", "hardware_serial": "SN1"}
+    filler = [{"id": 1000 + i, "hostname": f"ws-12{i}.corp.example", "platform": "windows", "status": "online"} for i in range(50)]
+    limited = iter([(429, {}, {"retry-after": "0"})])
+    t.routes.update({
+        (fleet, "GET /api/v1/fleet/hosts"): lambda q, b: (200, {"hosts": {"0": filler, "1": [ws12]}.get(q["page"][0], [])}),
+        (fleet, "GET /api/v1/fleet/hosts/7"): lambda q, b: (200, {"host": {"policies": [
+            {"name": "Disk encrypted", "response": "fail"}, {"name": "Firewall on", "response": "pass"}]}}),
+        (fleet, "GET /api/v1/fleet/hosts/7/software"): lambda q, b: (200, {"software": [
+            {"name": "openssl", "version": "3.0.1", "vulnerabilities": [{"cve": "CVE-2026-0001"}]}]}),
+        (fleet, "POST /api/v1/fleet/hosts/7/query"): lambda q, b: next(limited, None) or (
+            (200, {"error": "no such table"}) if "process_open_sockets" in b["query"] else (200, {"status": "online", "rows": [{"pid": "1", "name": "systemd"}]})),
+        (falcon, "POST /oauth2/token"): lambda q, b: (200, {"access_token": "tok-falcon", "expires_in": 1799}),
+        (falcon, "GET /devices/queries/devices/v1"): lambda q, b: (200, {"resources": ["aid1"], "meta": {"pagination": {"total": 1}}}),
+        (falcon, "POST /devices/entities/devices/v2"): lambda q, b: (200, {"resources": [{
+            "device_id": "aid1", "hostname": "WS-12", "platform_name": "Linux", "os_version": "Ubuntu 24.04",
+            "last_seen": "2026-11-20T09:00:00Z", "local_ip": "10.1.2.3", "status": "normal", "last_login_user": "ana"}]}),
+        (falcon, "GET /alerts/queries/alerts/v2"): lambda q, b: (200, {
+            "resources": [f"a{i}" for i in range(150)][int(q["offset"][0]):int(q["offset"][0]) + 100], "meta": {"pagination": {"total": 150}}}),
+        (falcon, "POST /alerts/entities/alerts/v2"): lambda q, b: (200, {"resources": [{
+            "created_timestamp": "2026-11-20T09:03:00Z", "display_name": "Suspicious shell", "severity_name": "High",
+            "cmdline": "bash -c curl", "parent_details": {"filename": "sshd"},
             "network_accesses": [{"remote_address": "203.0.113.77", "remote_port": 443}]}]}),
-    })
-    dhttp._TOKENS.clear()
-    c, cfg = client(tool, "crowdstrike"), {"host": "api.crowdstrike.com"}
-    device = go(sources.crowdstrike_find(c, cfg, "ws-12", None))[0]
-    assert (device["id"], device["os"], device["healthy"]) == ("aid1", "windows", True)
-    assert "hostname:'ws-12'" in tool.calls[1][2]["filter"][0]
-    sections, names, live = go(sources.crowdstrike_evidence(c, cfg, device, SINCE, []))
-    row = sections[0]["rows"][0]
-    assert (row["parent"], row["network"], live) == ("winword.exe", "203.0.113.77:443", 0)
-    offsets = [call[2]["offset"][0] for call in tool.calls if call[1] == "/alerts/queries/alerts/v2"]
-    assert offsets == ["0", "100"] and sections[0]["truncated"]  # two pages of ids, 150 alerts > the rows kept
-    assert "created_timestamp:>='2026-11-20T00:00:00Z'" in [call for call in tool.calls if call[1] == "/alerts/queries/alerts/v2"][0][2]["filter"][0]
-    assert len([call for call in tool.calls if call[1] == "/oauth2/token"]) == 1  # the token is reused
-    assert sources._fql("x' OR hostname:*'") == "x OR hostname:*"
-
-
-def test_defender_next_links_and_sentinelone_cursor():
-    tool = Tool({
-        "POST /tenant-1/oauth2/v2.0/token": lambda q, b: (200, {"access_token": "tok", "expires_in": 3600}),
-        "GET /api/machines": lambda q, b: (200, {"value": [
-            {"id": "m1", "computerDnsName": "ws-12.corp.example", "osPlatform": "Windows11", "healthStatus": "Active", "lastSeen": "2026-11-20T09:00:00Z"},
+        ("login.microsoftonline.com", f"POST /{PARAMS['AZURE_TENANT_ID']}/oauth2/v2.0/token"): lambda q, b: (200, {"access_token": "tok-mde", "expires_in": 3600}),
+        (mde, "GET /api/machines"): lambda q, b: (200, {"value": [
+            {"id": "m1", "computerDnsName": "ws-12.corp.example", "osPlatform": "Linux", "healthStatus": "Active", "lastSeen": "2026-11-20T09:00:00Z"},
             {"id": "m2", "computerDnsName": "ws-120.corp.example", "osPlatform": "Windows11"}]}),
-        "GET /api/machines/m1/logonusers": lambda q, b: (200, {"value": [{"accountName": "ana", "accountDomain": "CORP"}]}),
-        "GET /api/machines/m1/alerts": lambda q, b: (200, {"value": [
-            {"alertCreationTime": "2026-11-20T09:05:00Z", "title": "new"}, {"alertCreationTime": "2026-10-01T00:00:00Z", "title": "old"}],
-            "@odata.nextLink": "https://api.security.microsoft.com/api/machines/m1/alerts2" if "$skip" not in q else None}),
-        "GET /api/machines/m1/alerts2": lambda q, b: (200, {"value": [{"alertCreationTime": "2026-11-21T00:00:00Z", "title": "page two"}],
-                                                             "@odata.nextLink": "https://evil.example/steal"}),
-        "GET /api/machines/m1/software": lambda q, b: (500, {}),
-        "GET /api/machines/m1/vulnerabilities": lambda q, b: (200, {"value": [{"name": "CVE-2026-0001", "severity": "High"}]}),
+        (mde, "GET /api/machines/m1/logonusers"): lambda q, b: (200, {"value": [{"accountName": "ana", "accountDomain": "CORP"}]}),
+        (mde, "GET /api/machines/m1/alerts"): lambda q, b: (200, {"value": [
+            {"alertCreationTime": "2999-01-01T00:00:00Z", "title": "new"}, {"alertCreationTime": "2001-01-01T00:00:00Z", "title": "old"}],
+            "@odata.nextLink": f"https://{mde}/api/machines/m1/alerts-next"}),
+        (mde, "GET /api/machines/m1/alerts-next"): lambda q, b: (200, {"value": [{"alertCreationTime": "2999-01-02T00:00:00Z", "title": "page two"}],
+                                                                      "@odata.nextLink": "https://evil.example/steal"}),
+        (mde, "GET /api/machines/m1/software"): lambda q, b: (500, {}),
+        (mde, "GET /api/machines/m1/vulnerabilities"): lambda q, b: (200, {"value": [{"name": "CVE-2026-0001", "severity": "High"}]}),
+        (s1, "GET /web/api/v2.1/agents"): lambda q, b: (200, {"data": [{"id": "a1", "computerName": "WS-12", "osType": "linux", "isActive": False,
+                                                                        "lastActiveDate": "2026-11-19T00:00:00Z"}], "pagination": {"nextCursor": None}}),
+        (s1, "GET /web/api/v2.1/threats"): lambda q, b: (200, {
+            None: {"data": [{"threatInfo": {"threatName": "Mimikatz"}}], "pagination": {"nextCursor": "c2"}},
+            "c2": {"data": [{"threatInfo": {"threatName": "Rubeus"}}], "pagination": {"nextCursor": None}}}[q.get("cursor", [None])[0]]),
+        (s1, "GET /web/api/v2.1/agents/applications"): lambda q, b: (200, {"data": [{"name": "Zoom", "installedDate": "2026-11-01"}]}),
     })
-    dhttp._TOKENS.clear()
-    c, cfg = client(tool, "defender"), {"host": "api.security.microsoft.com", "azure_tenant_id": "tenant-1"}
-    found = go(sources.defender_find(c, cfg, "ws-12", None))
-    assert [d["id"] for d in found] == ["m1"]  # ws-120 starts with the same letters and is not the same host
-    sections, _, _ = go(sources.defender_evidence(c, cfg, found[0], SINCE, []))
-    by = {s["title"]: s for s in sections}
-    assert [r["title"] for r in by["Alerts on the device"]["rows"]] == ["new", "page two"] and found[0]["user"] == "ana"
-    assert "evil.example" not in [urlsplit("//" + call[1]).path for call in tool.calls] and len(
-        [call for call in tool.calls if call[1].startswith("/api/machines/m1/alerts")]) == 2  # foreign next link not followed
-    assert by["Installed software"]["rows"] == [] and "after 3 attempts" in by["Installed software"]["note"]
-    assert by["Known vulnerabilities"]["rows"][0]["name"] == "CVE-2026-0001"  # a failed read does not lose the rest
-
-    pages = {None: {"data": [{"threatInfo": {"threatName": "Mimikatz", "createdAt": "2026-11-20T09:10:00Z"}}], "pagination": {"nextCursor": "c2"}},
-             "c2": {"data": [{"threatInfo": {"threatName": "Rubeus"}}], "pagination": {"nextCursor": None}}}
-    tool = Tool({
-        "GET /web/api/v2.1/agents": lambda q, b: (200, {"data": [{"id": "a1", "computerName": "WS-12", "osType": "macos",
-                                                                    "isActive": False, "lastActiveDate": "2026-11-19T00:00:00Z"}],
-                                                        "pagination": {"nextCursor": None}}),
-        "GET /web/api/v2.1/threats": lambda q, b: (200, pages[q.get("cursor", [None])[0]]),
-        "GET /web/api/v2.1/agents/applications": lambda q, b: (200, {"data": [{"name": "Zoom", "installedDate": "2026-11-01"}]}),
-    })
-    c, cfg = client(tool, "sentinelone"), {"host": "usea1-acme.sentinelone.net"}
-    device = go(sources.sentinelone_find(c, cfg, "ws-12", None))[0]
-    assert (device["os"], device["online"]) == ("macos", False)
-    assert tool.calls[0][3]["Authorization"] == "ApiToken value-of-S1_API_TOKEN"
-    sections, _, _ = go(sources.sentinelone_evidence(c, cfg, device, SINCE, []))
-    assert [r["name"] for r in sections[0]["rows"]] == ["Mimikatz", "Rubeus"] and sections[1]["rows"][0]["name"] == "Zoom"
+    t.fail_once.add((falcon, "GET /alerts/queries/alerts/v2"))
+    return t
 
 
-def test_pull_is_stored_audited_and_guarded(monkeypatch):
+def _queue(monkeypatch):
+    q = []
+    monkeypatch.setattr(tw.advance_run_task, "delay", lambda rid: q.append(("advance", rid)))
+    monkeypatch.setattr(tw.execute_step_task, "delay", lambda sid: q.append(("exec", sid)))
+    monkeypatch.setattr(tw.loop_tick_task, "delay", lambda sid: q.append(("tick", sid)))
+    monkeypatch.setattr(tw.execute_step_task, "apply_async", lambda args, countdown=0: q.append(("exec", args[0])))
+    return q
+
+
+async def _drain(q):
+    fns = {"advance": runtime.advance_run, "exec": runtime.execute_step, "tick": runtime.loop_tick}
+    n = 0
+    while q:
+        kind, ident = q.pop(0)
+        await fns[kind](ident)
+        n += 1
+        assert n < 2000, "runs did not settle"
+
+
+async def _scenario(monkeypatch):
+    q, tools = _queue(monkeypatch), _tools()
+    monkeypatch.setattr(wfhttp, "_send", tools.send)
+    monkeypatch.setattr(wfhttp, "assert_url_allowed", lambda url, allowlist: None)
+    wfhttp._TOKENS.clear()
+    tpl.reset_cache()
+    h = secrets.token_hex(3)
+    async with AsyncSessionLocal() as db:
+        t = Tenant(name="dev-ev", slug=f"dev-ev-{h}", device_sources={"never_query": ["dc-*"], "live_queries_per_hour": 3})
+        u = User(email=f"dev-ev-{h}@example.test", hashed_password=get_password_hash(secrets.token_hex(8)), is_active=True)
+        db.add_all([t, u])
+        await db.flush()
+        tid, uid = t.id, u.id
+        case = Case(title="Suspicious shell on ws-12", tenant_id=tid, tags=[])
+        db.add(case)
+        await db.flush()
+        cid = case.id
+        try:
+            for name, hosts in SECRETS.items():
+                db.add(TenantSecret(tenant_id=tid, name=name, value_enc=encrypt(f"val-{name}"), allowed_hosts=hosts))
+            by_key = {x["key"]: x for x in tpl.load_templates()}
+            for key in TEMPLATES:
+                out = tpl.apply_params(by_key[key], PARAMS)
+                db.add(Workflow(tenant_id=tid, name=by_key[key]["name"], enabled=True, trigger_type="manual",
+                                graph=out["graph"], version=1, created_by=uid))
+            assets = {n: CaseAsset(case_id=cid, tenant_id=tid, name=n, asset_type=kind) for n, kind in
+                      (("WS-12", "host"), ("dc-01", "host"), ("10.9.9.9", "ip"), ("ws-99", "host"))}
+            db.add_all(assets.values())
+            await db.commit()
+            aid = {n: a.id for n, a in assets.items()}
+            assert len(await service.evidence_workflows(db, tid)) == 4
+
+            async def pull(name):
+                async with AsyncSessionLocal() as s:
+                    c, a = await s.get(Case, cid), await s.get(CaseAsset, aid[name])
+                    runs = await service.start(s, case=c, asset=a, user_id=uid)
+                    await s.commit()
+                    service.queue(runs)
+                    ids = [r.id for r in runs]
+                await _drain(q)
+                async with AsyncSessionLocal() as s:
+                    statuses = dict((await s.execute(select(WorkflowRun.id, WorkflowRun.status).where(WorkflowRun.id.in_(ids)))).all())
+                    rows = {r.tool: r for r in await service.latest(s, tid, cid) if r.asset_id == aid[name]}
+                return statuses, rows
+
+            # ── one host, four tools ──
+            statuses, ev = await pull("WS-12")
+            assert set(statuses.values()) == {"succeeded"}, statuses
+            assert {k: v.status for k, v in ev.items()} == {
+                "Fleet": "ok", "CrowdStrike Falcon": "ok", "Microsoft Defender": "ok", "SentinelOne": "offline"}
+
+            fleet = ev["Fleet"]
+            assert fleet.device["os"] == "linux" and fleet.device["hostname"] == "ws-12.corp.example"  # found on page two, by exact name
+            by = {s["title"]: s for s in fleet.sections}
+            assert [r["name"] for r in by["Policies failing"]["rows"]] == ["Disk encrypted"]
+            assert by["Software with known vulnerabilities"]["rows"][0]["cve"] == "CVE-2026-0001"
+            linux = [x["name"] for x in dc.queries_for({}, "linux")]
+            assert fleet.live_queries == 3 and fleet.queries[2:] == linux[:3]  # the hourly limit of 3 held
+            assert "9 live queries not run" in fleet.detail and by[linux[0]]["rows"] == [{"pid": "1", "name": "systemd"}]
+            assert "could not run this query" in by["Network connections"]["note"]  # one failing query loses nothing else
+            asked = [c for c in tools.calls if c[2].endswith("/query")]
+            assert len(asked) == 4 and all(c[5] == 30 for c in asked)  # 3 queries, one of them retried after a 429
+            assert [c[3]["page"][0] for c in tools.calls if c[2] == "/api/v1/fleet/hosts"] == ["0", "1"]
+
+            falcon = ev["CrowdStrike Falcon"]
+            row = falcon.sections[0]["rows"][0]
+            assert (falcon.device["user"], falcon.device["healthy"], row["cmdline"], row["remote_address"]) == ("ana", True, "bash -c curl", "203.0.113.77")
+            offsets = [c[3]["offset"][0] for c in tools.calls if c[2] == "/alerts/queries/alerts/v2"]
+            assert offsets == ["0", "0", "100"]  # the first try failed with a 503 and the step was run again; then two pages
+            assert "hostname:'WS-12'" in [c for c in tools.calls if c[2] == "/devices/queries/devices/v1"][0][3]["filter"][0]
+
+            mde = {s["title"]: s for s in ev["Microsoft Defender"].sections}
+            assert ev["Microsoft Defender"].device["id"] == "m1"  # ws-120 starts with the same letters and is another host
+            assert [r["title"] for r in mde["Alerts on the device"]["rows"]] == ["new", "page two"] and mde["Alerts on the device"]["truncated"]
+            assert "evil.example" not in {c[0] for c in tools.calls}  # a next link to another host is not followed
+            assert mde["Installed software"]["rows"] == [] and "could not be read" in mde["Installed software"]["note"]
+            assert mde["Known vulnerabilities"]["rows"][0]["name"] == "CVE-2026-0001" and ev["Microsoft Defender"].device["user"] == "ana"
+            assert len([p for p in tools.paths(PARAMS["DEFENDER_API_HOST"]) if p.endswith("/software")]) == 3  # tried, then twice more
+
+            s1 = ev["SentinelOne"]
+            assert "offline, last seen 2026-11-19" in s1.detail and [r["threatName"] for r in s1.sections[0]["rows"]] == ["Mimikatz", "Rubeus"]
+            assert (await db.get(CaseAsset, aid["WS-12"], populate_existing=True)).os == "linux"
+            audit = (await db.execute(select(AuditLog.changes).where(
+                AuditLog.tenant_id == tid, AuditLog.action == "device_evidence_pulled"))).scalars().all()
+            assert {a["tool"] for a in audit} == set(ev) and all(a["asset"] == "WS-12" for a in audit)
+            for secret_value in ("val-FLEET_API_TOKEN", "tok-falcon", "val-S1_API_TOKEN"):  # nothing stored carries a credential
+                assert secret_value not in str([(e.sections, e.device, e.detail) for e in ev.values()])
+
+            # ── the limit is used up: evidence without any live query ──
+            before = len([c for c in tools.calls if c[2].endswith("/query")])
+            _, ev = await pull("WS-12")
+            assert ev["Fleet"].status == "ok" and ev["Fleet"].live_queries == 0 and "12 live queries not run" in ev["Fleet"].detail
+            assert len([c for c in tools.calls if c[2].endswith("/query")]) == before
+
+            # ── a host on the never-query list: refused before any tool is asked ──
+            calls = len(tools.calls)
+            statuses, ev = await pull("dc-01")
+            assert set(statuses.values()) == {"failed"} and {e.status for e in ev.values()} == {"skipped"} and len(tools.calls) == calls
+            # ... and not reachable through its address: the list is enforced on the device a lookup returns
+            tools.routes[(PARAMS["FLEET_HOST"], "GET /api/v1/fleet/hosts")] = lambda q_, b: (200, {"hosts": [
+                {"id": 9, "hostname": "dc-01.corp.example", "primary_ip": "10.9.9.9", "status": "online", "platform": "windows"}]
+                if q_["page"][0] == "0" else []})
+            _, ev = await pull("10.9.9.9")
+            assert ev["Fleet"].status == "skipped" and ev["Fleet"].device is None and ev["Fleet"].sections == []
+            assert "/api/v1/fleet/hosts/9" not in tools.paths(PARAMS["FLEET_HOST"])  # only the lookup ran
+
+            # ── not found, and two devices with the same name ──
+            tools.routes[(PARAMS["FALCON_API_HOST"], "POST /devices/entities/devices/v2")] = lambda q_, b: (200, {"resources": [
+                {"device_id": "x1", "hostname": "ws-99"}, {"device_id": "x2", "hostname": "WS-99.other.example"}]})
+            _, ev = await pull("ws-99")
+            assert ev["Fleet"].status == "not_found" and ev["SentinelOne"].status == "not_found"
+            assert ev["CrowdStrike Falcon"].status == "ambiguous" and len(ev["CrowdStrike Falcon"].sections[0]["rows"]) == 2
+            assert "2 devices match" in ev["CrowdStrike Falcon"].detail
+
+            # ── AI triage starts pulls only for hosts without recent evidence ──
+            assert await service.pull_for_case(db, await db.get(Case, cid), wait=0) == 0
+            await db.execute(delete(DeviceEvidence).where(DeviceEvidence.asset_id == aid["ws-99"]))
+            await db.commit()
+            assert await service.pull_for_case(db, await db.get(Case, cid), wait=0) == 4
+            await _drain(q)
+            triage = [r for r in await service.latest(db, tid, cid) if r.asset_id == aid["ws-99"]]
+            assert len(triage) == 4 and {r.trigger for r in triage} == {"triage"}
+        finally:
+            await db.rollback()
+            await db.execute(delete(DeviceEvidence).where(DeviceEvidence.tenant_id == tid))
+            await db.execute(delete(Workflow).where(Workflow.tenant_id == tid))  # runs and steps cascade
+            await db.execute(delete(CaseAsset).where(CaseAsset.tenant_id == tid))
+            await db.execute(delete(TenantSecret).where(TenantSecret.tenant_id == tid))
+            await db.execute(delete(AuditLog).where(AuditLog.tenant_id == tid))
+            await db.execute(delete(Case).where(Case.tenant_id == tid))
+            await db.execute(delete(User).where(User.id == uid))
+            await db.execute(delete(Tenant).where(Tenant.id == tid))
+            await db.commit()
+    await engine.dispose()
+
+
+def test_templates_run_through_the_engine(monkeypatch):
+    asyncio.run(_scenario(monkeypatch))
+
+
+def test_settings_and_pull_api():
     async def body(c, w):
-        admin, analyst = hdr(w, "admin"), hdr(w, "analyst")
-        base = "/api/v1/device-evidence"
+        admin, analyst, base = hdr(w, "admin"), hdr(w, "analyst"), "/api/v1/device-evidence"
         assert (await c.get(f"{base}/settings", headers=analyst)).status_code == 403
         got = (await c.get(f"{base}/settings", headers=admin)).json()
-        assert got["fleet"]["enabled"] is False and got["tools"][0]["secrets"] == [{"name": "FLEET_API_TOKEN", "set": False}]
+        assert got["never_query"] == [] and got["live_queries_per_hour"] == dc.DEFAULT_CAP and got["workflows"] == []
+        assert not got["custom_queries"] and "## Running processes" in got["queries"]
+        bad = await c.put(f"{base}/settings", headers=admin, json={"queries": "## X | linux\nDROP TABLE x"})
+        assert bad.status_code == 422 and "SELECT" in bad.json()["detail"]
+        saved = await c.put(f"{base}/settings", headers=admin, json={"never_query": ["DC-*"], "live_queries_per_hour": 5, "queries": got["queries"]})
+        assert saved.status_code == 200 and saved.json()["never_query"] == ["dc-*"] and not saved.json()["custom_queries"]
         async with AsyncSessionLocal() as db:
             asset = CaseAsset(case_id=w.case, tenant_id=w.ta, name="ws-12", asset_type="host")
             db.add(asset)
             await db.commit()
             asset_id = asset.id
-        pull_url = f"{base}/cases/{w.case}/assets/{asset_id}/pull"
-        assert (await c.post(pull_url, headers=analyst)).status_code == 409  # nothing connected yet
-        bad = await c.put(f"{base}/settings", json={"fleet": {"enabled": True, "host": "https://fleet"}}, headers=admin)
-        assert bad.status_code == 422
-        saved = await c.put(f"{base}/settings", headers=admin, json={
-            "fleet": {"enabled": True, "host": "fleet.example.com"}, "never_query": ["dc-*"], "live_queries_per_hour": 3})
-        assert saved.status_code == 200 and saved.json()["live_queries_per_hour"] == 3, saved.text
-
-        tool = _fleet()
-        real = service.pull
-
-        async def scripted(db, **kw):
-            return await real(db, **kw, transport=tool, sleep=tool.sleep)
-        monkeypatch.setattr(service, "pull", scripted)
-
-        r = await c.post(pull_url, headers=analyst)  # the secret is not set: reported, not raised
-        assert r.status_code == 200 and r.json()[0]["status"] == "error" and "FLEET_API_TOKEN" in r.json()[0]["detail"]
-        async with AsyncSessionLocal() as db:
-            db.add(TenantSecret(tenant_id=w.ta, name="FLEET_API_TOKEN", value_enc=encrypt("tok"), allowed_hosts=["fleet.example.com"]))
-            w.secret_names.append("FLEET_API_TOKEN")
-            await db.commit()
-        r = await c.post(pull_url, headers=analyst)
-        row = r.json()[0]
-        assert (row["status"], row["device"]["os"], row["tool_name"]) == ("ok", "linux", "Fleet"), r.text
-        assert "live queries not run" in row["detail"]  # the hourly limit of 3 held
-        async with AsyncSessionLocal() as db:
-            stored = (await db.execute(select(DeviceEvidence).where(DeviceEvidence.case_id == w.case)
-                                       .order_by(DeviceEvidence.id.desc()))).scalars().first()
-            assert stored.live_queries == 3 and (await db.get(CaseAsset, asset_id)).os == "linux"
-            audit = (await db.execute(select(AuditLog.changes).where(
-                AuditLog.entity_id == w.case, AuditLog.action == "device_evidence_pulled").order_by(AuditLog.id.desc()))).scalars().first()
-            assert audit["tool"] == "fleet" and audit["status"] == "ok" and audit["live_queries"] == 3
-        r = await c.post(pull_url, headers=analyst)  # the limit is used up: evidence without live queries
-        assert r.json()[0]["status"] == "ok" and not [x for x in tool.calls[-3:] if x[1].endswith("/query")]
-
+        url = f"{base}/cases/{w.case}/assets/{asset_id}/pull"
+        assert (await c.post(url, headers=analyst)).status_code == 409  # no device evidence workflow enabled
         listed = (await c.get(f"{base}/cases/{w.case}", headers=analyst)).json()
-        assert listed["connected"] == ["Fleet"] and len(listed["evidence"]) == 1 and listed["evidence"][0]["asset"] == "ws-12"
-        # two devices with the same name: reported, nothing queried
-        tool.routes["GET /api/v1/fleet/hosts"] = lambda q, b: (200, {"hosts": [
-            {"id": 7, "hostname": "ws-12"}, {"id": 8, "hostname": "ws-12.other.example"}] if q["page"][0] == "0" else []})
-        r = await c.post(pull_url, headers=analyst)
-        assert r.json()[0]["status"] == "ambiguous" and len(r.json()[0]["sections"][0]["rows"]) == 2
-        # a host on the never-query list is never asked about
-        async with AsyncSessionLocal() as db:
-            dc_asset = CaseAsset(case_id=w.case, tenant_id=w.ta, name="DC-01", asset_type="host")
-            db.add(dc_asset)
-            await db.commit()
-            dc_id = dc_asset.id
-        before = len(tool.calls)
-        r = await c.post(f"{base}/cases/{w.case}/assets/{dc_id}/pull", headers=analyst)
-        assert r.json()[0]["status"] == "skipped" and len(tool.calls) == before
-        # ... nor reached through its address: the list is enforced on the device the tool resolves
-        tool.routes["GET /api/v1/fleet/hosts"] = lambda q, b: (200, {"hosts": [
-            {"id": 7, "hostname": "dc-01.corp.example", "primary_ip": "10.9.9.9", "status": "online", "platform": "windows"}]
-            if q["page"][0] == "0" else []})
-        async with AsyncSessionLocal() as db:
-            by_ip = CaseAsset(case_id=w.case, tenant_id=w.ta, name="10.9.9.9", asset_type="ip")
-            db.add(by_ip)
-            await db.commit()
-            ip_id = by_ip.id
-        r = await c.post(f"{base}/cases/{w.case}/assets/{ip_id}/pull", headers=analyst)
-        got = r.json()[0]
-        assert got["status"] == "skipped" and got["device"] is None and got["sections"] == [], r.text
-        assert tool.calls[-1][1] == "/api/v1/fleet/hosts"  # only the lookup ran; the device itself was never read
-        # another organization cannot read or pull
+        assert listed == {"workflows": [], "running": 0, "evidence": []}
         assert (await c.get(f"{base}/cases/{w.case}", headers=hdr(w, "admin_b"))).status_code == 404
-        assert (await c.post(pull_url, headers=hdr(w, "admin_b"))).status_code == 404
+        assert (await c.post(url, headers=hdr(w, "admin_b"))).status_code == 404
         async with AsyncSessionLocal() as db:  # rows the shared cleanup does not know about
-            from sqlalchemy import delete
-            await db.execute(delete(DeviceEvidence).where(DeviceEvidence.case_id == w.case))
             await db.execute(delete(CaseAsset).where(CaseAsset.case_id == w.case))
             (await db.get(Tenant, w.ta)).device_sources = None
             await db.commit()
