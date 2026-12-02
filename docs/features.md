@@ -209,6 +209,13 @@ were added by hand.
   category, then by the words of the playbook's name) and offers to apply it as an action card.
 - A question ("what should I do next?") never ends with a write the model volunteered.
 
+### Built-in security knowledge
+
+A reference pack ships with the product: ATT&CK tactics and common techniques, what each incident response phase
+needs to be done, and common benign causes of frequent alerts. The entries a case and a question mention are given
+to the copilot, which cites them (`T1566 Phishing`, linked); a reference it invents is shown as `[unsourced]`.
+Works offline. Details and the ATT&CK notice: [built-in security knowledge](copilot/knowledge.md).
+
 ### Similar closed cases
 
 The copilot and AI triage are given the most similar **closed** cases of the same organization (up to three):
