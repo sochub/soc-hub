@@ -140,6 +140,9 @@ def test_triage_task_passes_triage_tenant(monkeypatch):
     async def nothing_gathered(*a, **k):
         return {}
     monkeypatch.setattr(triage_task.gather, "gather", nothing_gathered)  # no database in this test
+    async def no_pull(*a, **k):
+        return 0
+    monkeypatch.setattr(triage_task.device_evidence, "pull_for_case", no_pull)
     async def no_lists(*a, **k):
         return []
     monkeypatch.setattr(triage_task.checklists, "for_tenant", no_lists)  # no database in this test

@@ -14,6 +14,7 @@ from app.models.artifact import Artifact
 from app.models.ioc import IOC
 from app.models.playbook import PlaybookTemplate
 from app.models.case_triage import CaseTriageResult
+from app.device_evidence import service as device_evidence
 from app.services import checklists, gather, precedents
 from app.services.ai_service import AIService
 from app.services.artifact_types import not_private
@@ -119,6 +120,11 @@ async def _run_with_session(triage_id: int) -> None:
 
         try:
             indicator_values = await _indicator_values(db, triage.tenant_id, case.id)
+            # Device evidence for the case's hosts, before the model is asked anything. Never fails the triage.
+            try:
+                await device_evidence.pull_for_case(db, case)  # starts the organization's workflows, waits briefly
+            except Exception:
+                logger.exception("Device evidence pull could not be started for case %d", case.id)
             service = AIService(tenant_id=triage.tenant_id)
             # The checklist of the incident type is answered first, from the case alone; the verdict then sees
             # which questions are still unknown.

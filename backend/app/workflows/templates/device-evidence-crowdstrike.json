@@ -1,0 +1,524 @@
+{
+  "key": "device-evidence-crowdstrike",
+  "name": "Device evidence: CrowdStrike Falcon",
+  "vendor": "CrowdStrike",
+  "kind": "triage",
+  "description": "Started for a case asset: finds that device in Falcon (by host name, or by address for an IP asset) and stores its record and the detections on it since the day before the case, with process, parent and network details. Read-only.",
+  "trigger_type": "manual",
+  "trigger_filter": null,
+  "params": [
+    {
+      "key": "FALCON_API_HOST",
+      "label": "Falcon API host",
+      "placeholder": "api.crowdstrike.com",
+      "help": "Your Falcon cloud's API host: api.crowdstrike.com (US-1), api.us-2.crowdstrike.com (US-2), api.eu-1.crowdstrike.com (EU-1) or api.laggar.gcw.crowdstrike.com (US-GOV-1). Host only, no https://."
+    }
+  ],
+  "secrets": [
+    {
+      "name": "FALCON_CLIENT_ID",
+      "description": "Client ID of a Falcon API client with Hosts: Read and Alerts: Read.",
+      "hosts": [
+        "%%FALCON_API_HOST%%"
+      ]
+    },
+    {
+      "name": "FALCON_CLIENT_SECRET",
+      "description": "Secret of that API client.",
+      "hosts": [
+        "%%FALCON_API_HOST%%"
+      ]
+    }
+  ],
+  "setup": "## CrowdStrike side\nAn API client (**Support and resources > API clients and keys**) with the scopes **Hosts: Read** and **Alerts: Read** only. If you reuse the client of the containment workflow it also holds write scopes; a separate read-only client keeps evidence gathering unable to change anything.\n\n## What it reads\n- `GET /devices/queries/devices/v1` then `POST /devices/entities/devices/v2`: the device.\n- `GET /alerts/queries/alerts/v2` (by offset, up to 3 pages) then `POST /alerts/entities/alerts/v2`: its detections in the window.\n\n## How it runs\nInstall, add the secrets, then **enable** the workflow. It is started for one asset: by **Pull device evidence** on a host or IP asset of a case, and by AI triage for the case's hosts. It is not meant to be run from the workflow list (it stops with a message when it has no asset).\n\n## What it never does\nNo remote shell, no live response, no containment: read requests only. The organization's never-query list (Settings > Device evidence) is checked before the lookup and again on the device it returns; a refused host is recorded and nothing is read from it.\n\n## Failures\nEach request retries timeouts and HTTP 5xx (twice), and waits on HTTP 429. A request that still fails does not stop the run: that part of the evidence says it could not be read, with the HTTP status only.\n\n**Not verified against a live tenant**: written from the vendor's published API. If a field differs in your tenant it shows as an empty cell; adjust the request or the keys in this workflow.",
+  "graph": {
+    "nodes": [
+      {
+        "id": "start",
+        "type": "trigger",
+        "position": {
+          "x": 250,
+          "y": 40
+        },
+        "config": {}
+      },
+      {
+        "id": "has_asset",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 160
+        },
+        "config": {
+          "expression": "trigger.get('asset') is mapping and (trigger.asset.hostname ~ trigger.asset.address) | length > 0 and (trigger.asset.hostname ~ trigger.asset.address) | length < 300 and \"'\" not in (trigger.asset.hostname ~ trigger.asset.address) and '\\\\' not in (trigger.asset.hostname ~ trigger.asset.address) and ' ' not in (trigger.asset.hostname ~ trigger.asset.address)"
+        }
+      },
+      {
+        "id": "no_asset",
+        "type": "fail",
+        "position": {
+          "x": 560,
+          "y": 280
+        },
+        "config": {
+          "message": "Device evidence workflows are started for one asset: use Pull device evidence on a host or IP asset of a case (AI triage also starts them)."
+        }
+      },
+      {
+        "id": "guard",
+        "type": "device_guard",
+        "position": {
+          "x": 250,
+          "y": 400
+        },
+        "config": {
+          "tool": "CrowdStrike Falcon",
+          "hostname": "{{ trigger.asset.hostname }}"
+        }
+      },
+      {
+        "id": "find",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 520
+        },
+        "config": {
+          "headers": {
+            "Accept": "application/json"
+          },
+          "on_rate_limit": "retry",
+          "method": "GET",
+          "auth": {
+            "type": "oauth2_client_credentials",
+            "token_url": "https://%%FALCON_API_HOST%%/oauth2/token",
+            "client_id": "{{ secrets.FALCON_CLIENT_ID }}",
+            "client_secret": "{{ secrets.FALCON_CLIENT_SECRET }}"
+          },
+          "url": "https://%%FALCON_API_HOST%%/devices/queries/devices/v1?filter={{ ((\"hostname:'\" ~ trigger.asset.hostname ~ \"'\") if trigger.asset.hostname else (\"local_ip:'\" ~ trigger.asset.address ~ \"'\")) | urlencode }}&limit=25"
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "ids_ok",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 640
+        },
+        "config": {
+          "expression": "steps.find.output.get('status') == 200 and steps.find.output.get('body') is mapping and (steps.find.output.body.get('resources') or []) | length > 0"
+        }
+      },
+      {
+        "id": "save_none",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 760
+        },
+        "config": {
+          "tool": "CrowdStrike Falcon",
+          "status": "{{ 'not_found' if steps.find.output.get('status') == 200 and steps.find.output.get('body') is mapping else 'error' }}",
+          "detail": "{{ ('no device named ' ~ (trigger.asset.hostname or trigger.asset.address) ~ ' in CrowdStrike Falcon') if steps.find.output.get('status') == 200 and steps.find.output.get('body') is mapping else ('CrowdStrike Falcon: the device lookup failed (HTTP ' ~ (steps.find.output.get('status') or 'no answer') ~ '). Check the API client and its Hosts: Read scope.') }}"
+        }
+      },
+      {
+        "id": "details",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 880
+        },
+        "config": {
+          "headers": {
+            "Accept": "application/json",
+            "Content-Type": "application/json"
+          },
+          "on_rate_limit": "retry",
+          "method": "POST",
+          "auth": {
+            "type": "oauth2_client_credentials",
+            "token_url": "https://%%FALCON_API_HOST%%/oauth2/token",
+            "client_id": "{{ secrets.FALCON_CLIENT_ID }}",
+            "client_secret": "{{ secrets.FALCON_CLIENT_SECRET }}"
+          },
+          "url": "https://%%FALCON_API_HOST%%/devices/entities/devices/v2",
+          "body": {
+            "ids": "{{ steps.find.output.body.resources[:25] }}"
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "lookup_ok",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 1000
+        },
+        "config": {
+          "expression": "steps.details.output.get('status') == 200 and steps.details.output.get('body') is mapping"
+        }
+      },
+      {
+        "id": "save_lookup_failed",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 1120
+        },
+        "config": {
+          "tool": "CrowdStrike Falcon",
+          "status": "error",
+          "detail": "CrowdStrike Falcon: the device lookup failed (HTTP {{ steps.details.output.get('status') or 'no answer' }}). Check the credential and its read access."
+        }
+      },
+      {
+        "id": "match",
+        "type": "device_guard",
+        "position": {
+          "x": 250,
+          "y": 1240
+        },
+        "config": {
+          "tool": "CrowdStrike Falcon",
+          "hostname": "{{ trigger.asset.hostname }}",
+          "candidates": "{{ steps.details.output.body.get('resources') or [] }}",
+          "name_key": "hostname"
+        }
+      },
+      {
+        "id": "any",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 1360
+        },
+        "config": {
+          "expression": "steps.match.output.count > 0"
+        }
+      },
+      {
+        "id": "save_not_found",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 1480
+        },
+        "config": {
+          "tool": "CrowdStrike Falcon",
+          "status": "not_found",
+          "detail": "no device named {{ trigger.asset.hostname or trigger.asset.address }} in CrowdStrike Falcon"
+        }
+      },
+      {
+        "id": "one",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 1600
+        },
+        "config": {
+          "expression": "steps.match.output.count == 1"
+        }
+      },
+      {
+        "id": "save_ambiguous",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 1720
+        },
+        "config": {
+          "tool": "CrowdStrike Falcon",
+          "status": "ambiguous",
+          "detail": "{{ steps.match.output.count }} devices match {{ trigger.asset.hostname or trigger.asset.address }}; none was queried",
+          "sections": [
+            {
+              "title": "Matching devices",
+              "rows": "{{ steps.match.output.matches }}",
+              "keys": [
+                "device_id",
+                "hostname",
+                "platform_name",
+                "last_seen",
+                "local_ip",
+                "serial_number"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "alerts",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 1840
+        },
+        "config": {
+          "headers": {
+            "Accept": "application/json"
+          },
+          "on_rate_limit": "retry",
+          "method": "GET",
+          "auth": {
+            "type": "oauth2_client_credentials",
+            "token_url": "https://%%FALCON_API_HOST%%/oauth2/token",
+            "client_id": "{{ secrets.FALCON_CLIENT_ID }}",
+            "client_secret": "{{ secrets.FALCON_CLIENT_SECRET }}"
+          },
+          "url": "https://%%FALCON_API_HOST%%/alerts/queries/alerts/v2?filter={{ (\"device.device_id:'\" ~ steps.match.output.device.get('device_id') ~ \"'+created_timestamp:>='\" ~ trigger.since ~ \"'\") | urlencode }}&sort=created_timestamp.desc&limit=100&offset=0",
+          "paginate": {
+            "mode": "offset",
+            "items": "resources",
+            "param": "offset",
+            "total": "meta.pagination.total",
+            "max_pages": 3
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "has_alerts",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 1960
+        },
+        "config": {
+          "expression": "(steps.alerts.output.get('all_items') or []) | length > 0"
+        }
+      },
+      {
+        "id": "alert_details",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 2080
+        },
+        "config": {
+          "headers": {
+            "Accept": "application/json",
+            "Content-Type": "application/json"
+          },
+          "on_rate_limit": "retry",
+          "method": "POST",
+          "auth": {
+            "type": "oauth2_client_credentials",
+            "token_url": "https://%%FALCON_API_HOST%%/oauth2/token",
+            "client_id": "{{ secrets.FALCON_CLIENT_ID }}",
+            "client_secret": "{{ secrets.FALCON_CLIENT_SECRET }}"
+          },
+          "url": "https://%%FALCON_API_HOST%%/alerts/entities/alerts/v2",
+          "body": {
+            "composite_ids": "{{ steps.alerts.output.all_items[:50] }}"
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "save_ok",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 250,
+          "y": 2200
+        },
+        "config": {
+          "tool": "CrowdStrike Falcon",
+          "status": "ok",
+          "detail": "",
+          "device": {
+            "id": "{{ steps.match.output.device.get('device_id') }}",
+            "hostname": "{{ steps.match.output.device.get('hostname') }}",
+            "os": "{{ steps.match.output.device.get('platform_name') }}",
+            "os_version": "{{ steps.match.output.device.get('os_version') }}",
+            "last_seen": "{{ steps.match.output.device.get('last_seen') }}",
+            "user": "{{ steps.match.output.device.get('last_login_user') }}",
+            "ip": "{{ steps.match.output.device.get('local_ip') }}",
+            "serial": "{{ steps.match.output.device.get('serial_number') }}",
+            "healthy": "{{ steps.match.output.device.get('status') in ['normal', 'contained', 'containment_pending', 'lift_containment_pending'] }}"
+          },
+          "queries": [
+            "device record",
+            "detections since {{ trigger.since }}, with their process and network details"
+          ],
+          "sections": [
+            {
+              "title": "Detections on the device",
+              "rows": "{{ (steps.alert_details.output.body.get('resources') or []) if steps.alert_details.output.get('status') == 200 and steps.alert_details.output.get('body') is mapping else [] }}",
+              "note": "{{ '' if steps.alert_details.output.get('status') == 200 and steps.alert_details.output.get('body') is mapping else 'could not be read (HTTP ' ~ (steps.alert_details.output.get('status') or 'no answer') ~ ')' }}",
+              "more": "{{ steps.alerts.output.get('more_pages') or false }}",
+              "keys": [
+                "created_timestamp",
+                "display_name",
+                "severity_name",
+                "tactic",
+                "technique",
+                "status",
+                "filename",
+                "cmdline",
+                "parent_details.filename",
+                "parent_details.cmdline",
+                "user_name",
+                "network_accesses.remote_address"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "save_ok_none",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 2320
+        },
+        "config": {
+          "tool": "CrowdStrike Falcon",
+          "status": "ok",
+          "detail": "",
+          "device": {
+            "id": "{{ steps.match.output.device.get('device_id') }}",
+            "hostname": "{{ steps.match.output.device.get('hostname') }}",
+            "os": "{{ steps.match.output.device.get('platform_name') }}",
+            "os_version": "{{ steps.match.output.device.get('os_version') }}",
+            "last_seen": "{{ steps.match.output.device.get('last_seen') }}",
+            "user": "{{ steps.match.output.device.get('last_login_user') }}",
+            "ip": "{{ steps.match.output.device.get('local_ip') }}",
+            "serial": "{{ steps.match.output.device.get('serial_number') }}",
+            "healthy": "{{ steps.match.output.device.get('status') in ['normal', 'contained', 'containment_pending', 'lift_containment_pending'] }}"
+          },
+          "queries": [
+            "device record",
+            "detections since {{ trigger.since }}, with their process and network details"
+          ],
+          "sections": [
+            {
+              "title": "Detections on the device",
+              "rows": [],
+              "note": "{{ '' if steps.alerts.output.get('status') == 200 and steps.alerts.output.get('body') is mapping else 'could not be read (HTTP ' ~ (steps.alerts.output.get('status') or 'no answer') ~ ')' }}"
+            }
+          ]
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e_start_has_asset",
+        "source": "start",
+        "target": "has_asset",
+        "source_handle": null
+      },
+      {
+        "id": "e_has_asset_no_asset",
+        "source": "has_asset",
+        "target": "no_asset",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_has_asset_guard",
+        "source": "has_asset",
+        "target": "guard",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_guard_find",
+        "source": "guard",
+        "target": "find",
+        "source_handle": null
+      },
+      {
+        "id": "e_find_ids_ok",
+        "source": "find",
+        "target": "ids_ok",
+        "source_handle": null
+      },
+      {
+        "id": "e_ids_ok_save_none",
+        "source": "ids_ok",
+        "target": "save_none",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_ids_ok_details",
+        "source": "ids_ok",
+        "target": "details",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_details_lookup_ok",
+        "source": "details",
+        "target": "lookup_ok",
+        "source_handle": null
+      },
+      {
+        "id": "e_lookup_ok_save_lookup_failed",
+        "source": "lookup_ok",
+        "target": "save_lookup_failed",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_lookup_ok_match",
+        "source": "lookup_ok",
+        "target": "match",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_match_any",
+        "source": "match",
+        "target": "any",
+        "source_handle": null
+      },
+      {
+        "id": "e_any_save_not_found",
+        "source": "any",
+        "target": "save_not_found",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_any_one",
+        "source": "any",
+        "target": "one",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_one_save_ambiguous",
+        "source": "one",
+        "target": "save_ambiguous",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_one_alerts",
+        "source": "one",
+        "target": "alerts",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_alerts_has_alerts",
+        "source": "alerts",
+        "target": "has_alerts",
+        "source_handle": null
+      },
+      {
+        "id": "e_has_alerts_alert_details",
+        "source": "has_alerts",
+        "target": "alert_details",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_alert_details_save_ok",
+        "source": "alert_details",
+        "target": "save_ok",
+        "source_handle": null
+      },
+      {
+        "id": "e_has_alerts_save_ok_none",
+        "source": "has_alerts",
+        "target": "save_ok_none",
+        "source_handle": "false"
+      }
+    ]
+  }
+}

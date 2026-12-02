@@ -35,7 +35,7 @@ class Budget:
     rows: int = 5            # rows kept per kind of finding
 
 
-STEPS = ("enrichment", "related cases", "alerts", "security briefs", "asset history")
+STEPS = ("enrichment", "related cases", "alerts", "security briefs", "asset history", "device evidence")
 
 
 async def _case_indicators(db: AsyncSession, tenant_id: int, case_id: int) -> List[tuple]:
@@ -153,6 +153,16 @@ async def _asset_history(db, tenant_id, case_id, budget) -> dict:
                       for n, cid, t, s, o in rows]}
 
 
+async def _device_evidence(db, tenant_id, case_id) -> dict:
+    """What the endpoint tools said about the case's assets, as already pulled and stored (nothing is asked of a
+    tool here; pulls happen in AI triage and when an analyst asks for one)."""
+    from app.device_evidence import service
+    names = dict((await db.execute(select(CaseAsset.id, CaseAsset.name).where(
+        CaseAsset.case_id == case_id, CaseAsset.tenant_id == tenant_id))).all())
+    rows = [service.out(r, names.get(r.asset_id)) for r in await service.latest(db, tenant_id, case_id)]
+    return {"found": service.summary(rows), "note": "" if rows else "none pulled for this case"}
+
+
 async def gather(db: AsyncSession, tenant_id: int, case_id: int, *, budget: Optional[Budget] = None,
                  queue_enrichment: bool = True) -> Dict[str, Any]:
     """{step: {"found": [...], "note": str}} for the steps that ran, plus "not_checked": the steps and indicators
@@ -171,12 +181,13 @@ async def gather(db: AsyncSession, tenant_id: int, case_id: int, *, budget: Opti
         "alerts": lambda: _alerts(db, tenant_id, case_id, values, budget),
         "security briefs": lambda: _briefs(db, tenant_id, values, budget),
         "asset history": lambda: _asset_history(db, tenant_id, case_id, budget),
+        "device evidence": lambda: _device_evidence(db, tenant_id, case_id),
     }
     for name in STEPS:
         if time.monotonic() - started > budget.seconds:
             out["not_checked"].append(name)
             continue
-        if not values and name != "asset history":
+        if not values and name not in ("asset history", "device evidence"):
             out[name] = {"found": [], "note": "the case has no indicators"}
             continue
         out[name] = await steps[name]()
@@ -193,6 +204,14 @@ def _line(name: str, item: dict) -> str:
         return f"alert #{item['alert_id']} ({item['status']}, {item['source']}) \"{str(item['title'])[:120]}\""
     if name == "security briefs":
         return f"brief \"{str(item['title'])[:150]}\" ({item['published']})"
+    if name == "device evidence":
+        head = f"{item['asset']} in {item['tool']}: {item['status']}" + (f" ({item['device']})" if item.get("device") else "") \
+            + (f"; {item['detail']}" if item.get("detail") else "")
+        parts = [head]
+        for s in item.get("sections") or []:
+            rows = "; ".join(", ".join(f"{k}={str(v)[:80]}" for k, v in r.items() if v not in (None, "", [])) for r in s["rows"][:3])
+            parts.append(f"      {s['title']} ({s['count']}): {rows or s.get('note') or 'none'}"[:600])
+        return "\n".join(parts)
     outcome = f", outcome {str(item['outcome']).replace('_', ' ')}" if item.get("outcome") else ""
     return f"{item['asset']} also in case #{item['case_id']} ({item['status']}{outcome}) \"{str(item['title'])[:120]}\""
 

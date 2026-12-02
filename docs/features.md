@@ -223,7 +223,8 @@ already holds about the case, and hands it to the model:
 It is done by code, not by the model calling tools, so small local models get it too. It is read-only apart from
 the queued enrichment lookups. Each run has a budget (15 indicators, 4 seconds, 5 rows per kind); what did not
 fit is reported as "not checked". The copilot's welcome ends with a **What I looked at** line. Never another
-organization's data.
+organization's data. Device evidence from Fleet, CrowdStrike, Defender and SentinelOne is
+pulled by workflows: see [device evidence](copilot/device-evidence.md).
 
 ### Built-in security knowledge
 

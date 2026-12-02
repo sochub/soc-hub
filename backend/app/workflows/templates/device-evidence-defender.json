@@ -1,0 +1,517 @@
+{
+  "key": "device-evidence-defender",
+  "name": "Device evidence: Microsoft Defender for Endpoint",
+  "vendor": "Microsoft",
+  "kind": "triage",
+  "description": "Started for a case asset: finds that machine in Defender for Endpoint and stores its record, logged-on users, the alerts on it since the day before the case, installed software and known vulnerabilities. Read-only.",
+  "trigger_type": "manual",
+  "trigger_filter": null,
+  "params": [
+    {
+      "key": "AZURE_TENANT_ID",
+      "label": "Entra tenant ID",
+      "placeholder": "00000000-0000-0000-0000-000000000000",
+      "help": "Directory (tenant) ID from Entra admin center > Overview."
+    },
+    {
+      "key": "DEFENDER_API_HOST",
+      "label": "Defender API host",
+      "placeholder": "api.security.microsoft.com",
+      "help": "api.security.microsoft.com, or your region's host (for example api-eu.security.microsoft.com). Host only, no https://."
+    }
+  ],
+  "secrets": [
+    {
+      "name": "DEFENDER_CLIENT_ID",
+      "description": "Application (client) ID of an Entra app with read-only WindowsDefenderATP permissions.",
+      "hosts": [
+        "login.microsoftonline.com",
+        "%%DEFENDER_API_HOST%%"
+      ]
+    },
+    {
+      "name": "DEFENDER_CLIENT_SECRET",
+      "description": "Client secret value of that app registration.",
+      "hosts": [
+        "login.microsoftonline.com",
+        "%%DEFENDER_API_HOST%%"
+      ]
+    }
+  ],
+  "setup": "## Microsoft side\nAn Entra app registration with **application** permissions on *WindowsDefenderATP*, admin-consented: `Machine.Read.All`, `Alert.Read.All`, `User.Read.All`, `Software.Read.All`, `Vulnerability.Read.All`. No `Machine.Isolate`: use a separate app from the isolation workflow if you want this one unable to change anything.\n\n## What it reads\n- `GET /api/machines?$filter=startswith(computerDnsName,'<name>')` (or `lastIpAddress eq` for an IP asset).\n- `GET /api/machines/{id}/logonusers`, `/alerts`, `/software`, `/vulnerabilities`, following `@odata.nextLink` up to 3 pages and only on the API host.\n\n## How it runs\nInstall, add the secrets, then **enable** the workflow. It is started for one asset: by **Pull device evidence** on a host or IP asset of a case, and by AI triage for the case's hosts. It is not meant to be run from the workflow list (it stops with a message when it has no asset).\n\n## What it never does\nNo remote shell, no live response, no containment: read requests only. The organization's never-query list (Settings > Device evidence) is checked before the lookup and again on the device it returns; a refused host is recorded and nothing is read from it.\n\n## Failures\nEach request retries timeouts and HTTP 5xx (twice), and waits on HTTP 429. A request that still fails does not stop the run: that part of the evidence says it could not be read, with the HTTP status only.\n\n**Not verified against a live tenant**: written from the vendor's published API. If a field differs in your tenant it shows as an empty cell; adjust the request or the keys in this workflow.",
+  "graph": {
+    "nodes": [
+      {
+        "id": "start",
+        "type": "trigger",
+        "position": {
+          "x": 250,
+          "y": 40
+        },
+        "config": {}
+      },
+      {
+        "id": "has_asset",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 160
+        },
+        "config": {
+          "expression": "trigger.get('asset') is mapping and (trigger.asset.hostname ~ trigger.asset.address) | length > 0 and (trigger.asset.hostname ~ trigger.asset.address) | length < 300 and \"'\" not in (trigger.asset.hostname ~ trigger.asset.address) and '\\\\' not in (trigger.asset.hostname ~ trigger.asset.address) and ' ' not in (trigger.asset.hostname ~ trigger.asset.address)"
+        }
+      },
+      {
+        "id": "no_asset",
+        "type": "fail",
+        "position": {
+          "x": 560,
+          "y": 280
+        },
+        "config": {
+          "message": "Device evidence workflows are started for one asset: use Pull device evidence on a host or IP asset of a case (AI triage also starts them)."
+        }
+      },
+      {
+        "id": "guard",
+        "type": "device_guard",
+        "position": {
+          "x": 250,
+          "y": 400
+        },
+        "config": {
+          "tool": "Microsoft Defender",
+          "hostname": "{{ trigger.asset.hostname }}"
+        }
+      },
+      {
+        "id": "find",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 520
+        },
+        "config": {
+          "headers": {
+            "Accept": "application/json"
+          },
+          "on_rate_limit": "retry",
+          "method": "GET",
+          "auth": {
+            "type": "oauth2_client_credentials",
+            "token_url": "https://login.microsoftonline.com/%%AZURE_TENANT_ID%%/oauth2/v2.0/token",
+            "client_id": "{{ secrets.DEFENDER_CLIENT_ID }}",
+            "client_secret": "{{ secrets.DEFENDER_CLIENT_SECRET }}",
+            "scope": "https://api.securitycenter.microsoft.com/.default"
+          },
+          "url": "https://%%DEFENDER_API_HOST%%/api/machines?$filter={{ ((\"startswith(computerDnsName,'\" ~ (trigger.asset.hostname | lower).split('.')[0] ~ \"')\") if trigger.asset.hostname else (\"lastIpAddress eq '\" ~ trigger.asset.address ~ \"'\")) | urlencode }}&$top=50",
+          "paginate": {
+            "mode": "next_url",
+            "items": "value",
+            "next": "@odata.nextLink",
+            "max_pages": 3
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "lookup_ok",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 640
+        },
+        "config": {
+          "expression": "steps.find.output.get('status') == 200 and steps.find.output.get('body') is mapping"
+        }
+      },
+      {
+        "id": "save_lookup_failed",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 760
+        },
+        "config": {
+          "tool": "Microsoft Defender",
+          "status": "error",
+          "detail": "Microsoft Defender: the device lookup failed (HTTP {{ steps.find.output.get('status') or 'no answer' }}). Check the credential and its read access."
+        }
+      },
+      {
+        "id": "match",
+        "type": "device_guard",
+        "position": {
+          "x": 250,
+          "y": 880
+        },
+        "config": {
+          "tool": "Microsoft Defender",
+          "hostname": "{{ trigger.asset.hostname }}",
+          "candidates": "{{ steps.find.output.get('all_items') or steps.find.output.body.get('value') or [] }}",
+          "name_key": "computerDnsName"
+        }
+      },
+      {
+        "id": "any",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 1000
+        },
+        "config": {
+          "expression": "steps.match.output.count > 0"
+        }
+      },
+      {
+        "id": "save_not_found",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 1120
+        },
+        "config": {
+          "tool": "Microsoft Defender",
+          "status": "not_found",
+          "detail": "no device named {{ trigger.asset.hostname or trigger.asset.address }} in Microsoft Defender"
+        }
+      },
+      {
+        "id": "one",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 1240
+        },
+        "config": {
+          "expression": "steps.match.output.count == 1"
+        }
+      },
+      {
+        "id": "save_ambiguous",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 1360
+        },
+        "config": {
+          "tool": "Microsoft Defender",
+          "status": "ambiguous",
+          "detail": "{{ steps.match.output.count }} devices match {{ trigger.asset.hostname or trigger.asset.address }}; none was queried",
+          "sections": [
+            {
+              "title": "Matching devices",
+              "rows": "{{ steps.match.output.matches }}",
+              "keys": [
+                "id",
+                "computerDnsName",
+                "osPlatform",
+                "lastSeen",
+                "lastIpAddress",
+                "healthStatus"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "users",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 1480
+        },
+        "config": {
+          "headers": {
+            "Accept": "application/json"
+          },
+          "on_rate_limit": "retry",
+          "method": "GET",
+          "auth": {
+            "type": "oauth2_client_credentials",
+            "token_url": "https://login.microsoftonline.com/%%AZURE_TENANT_ID%%/oauth2/v2.0/token",
+            "client_id": "{{ secrets.DEFENDER_CLIENT_ID }}",
+            "client_secret": "{{ secrets.DEFENDER_CLIENT_SECRET }}",
+            "scope": "https://api.securitycenter.microsoft.com/.default"
+          },
+          "url": "https://%%DEFENDER_API_HOST%%/api/machines/{{ steps.match.output.device.get('id') | urlencode }}/logonusers"
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "alerts",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 1600
+        },
+        "config": {
+          "headers": {
+            "Accept": "application/json"
+          },
+          "on_rate_limit": "retry",
+          "method": "GET",
+          "auth": {
+            "type": "oauth2_client_credentials",
+            "token_url": "https://login.microsoftonline.com/%%AZURE_TENANT_ID%%/oauth2/v2.0/token",
+            "client_id": "{{ secrets.DEFENDER_CLIENT_ID }}",
+            "client_secret": "{{ secrets.DEFENDER_CLIENT_SECRET }}",
+            "scope": "https://api.securitycenter.microsoft.com/.default"
+          },
+          "url": "https://%%DEFENDER_API_HOST%%/api/machines/{{ steps.match.output.device.get('id') | urlencode }}/alerts",
+          "paginate": {
+            "mode": "next_url",
+            "items": "value",
+            "next": "@odata.nextLink",
+            "max_pages": 3
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "software",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 1720
+        },
+        "config": {
+          "headers": {
+            "Accept": "application/json"
+          },
+          "on_rate_limit": "retry",
+          "method": "GET",
+          "auth": {
+            "type": "oauth2_client_credentials",
+            "token_url": "https://login.microsoftonline.com/%%AZURE_TENANT_ID%%/oauth2/v2.0/token",
+            "client_id": "{{ secrets.DEFENDER_CLIENT_ID }}",
+            "client_secret": "{{ secrets.DEFENDER_CLIENT_SECRET }}",
+            "scope": "https://api.securitycenter.microsoft.com/.default"
+          },
+          "url": "https://%%DEFENDER_API_HOST%%/api/machines/{{ steps.match.output.device.get('id') | urlencode }}/software",
+          "paginate": {
+            "mode": "next_url",
+            "items": "value",
+            "next": "@odata.nextLink",
+            "max_pages": 3
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "vulns",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 1840
+        },
+        "config": {
+          "headers": {
+            "Accept": "application/json"
+          },
+          "on_rate_limit": "retry",
+          "method": "GET",
+          "auth": {
+            "type": "oauth2_client_credentials",
+            "token_url": "https://login.microsoftonline.com/%%AZURE_TENANT_ID%%/oauth2/v2.0/token",
+            "client_id": "{{ secrets.DEFENDER_CLIENT_ID }}",
+            "client_secret": "{{ secrets.DEFENDER_CLIENT_SECRET }}",
+            "scope": "https://api.securitycenter.microsoft.com/.default"
+          },
+          "url": "https://%%DEFENDER_API_HOST%%/api/machines/{{ steps.match.output.device.get('id') | urlencode }}/vulnerabilities",
+          "paginate": {
+            "mode": "next_url",
+            "items": "value",
+            "next": "@odata.nextLink",
+            "max_pages": 3
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "save_ok",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 250,
+          "y": 1960
+        },
+        "config": {
+          "tool": "Microsoft Defender",
+          "status": "ok",
+          "detail": "",
+          "device": {
+            "id": "{{ steps.match.output.device.get('id') }}",
+            "hostname": "{{ steps.match.output.device.get('computerDnsName') }}",
+            "os": "{{ steps.match.output.device.get('osPlatform') }}",
+            "os_version": "{{ steps.match.output.device.get('version') or steps.match.output.device.get('osVersion') }}",
+            "last_seen": "{{ steps.match.output.device.get('lastSeen') }}",
+            "ip": "{{ steps.match.output.device.get('lastIpAddress') }}",
+            "healthy": "{{ steps.match.output.device.get('healthStatus') == 'Active' }}",
+            "user": "{{ ((steps.users.output.body.get('value') or [{}])[0].get('accountName')) if steps.users.output.get('status') == 200 and steps.users.output.get('body') is mapping and (steps.users.output.body.get('value') or []) else none }}"
+          },
+          "queries": [
+            "machine record",
+            "logged-on users",
+            "alerts since {{ trigger.since }}",
+            "installed software",
+            "known vulnerabilities"
+          ],
+          "sections": [
+            {
+              "title": "Logged-on users",
+              "rows": "{{ (steps.users.output.body.get('value') or []) if steps.users.output.get('status') == 200 and steps.users.output.get('body') is mapping else [] }}",
+              "note": "{{ '' if steps.users.output.get('status') == 200 and steps.users.output.get('body') is mapping else 'could not be read (HTTP ' ~ (steps.users.output.get('status') or 'no answer') ~ ')' }}",
+              "keys": [
+                "accountName",
+                "accountDomain",
+                "lastSeen",
+                "logonTypes",
+                "isDomainAdmin"
+              ]
+            },
+            {
+              "title": "Alerts on the device",
+              "rows": "{{ ((steps.alerts.output.get('all_items') or []) | selectattr('alertCreationTime', 'defined') | selectattr('alertCreationTime', 'ge', trigger.since[:19]) | list) if steps.alerts.output.get('status') == 200 and steps.alerts.output.get('body') is mapping else [] }}",
+              "note": "{{ '' if steps.alerts.output.get('status') == 200 and steps.alerts.output.get('body') is mapping else 'could not be read (HTTP ' ~ (steps.alerts.output.get('status') or 'no answer') ~ ')' }}",
+              "more": "{{ steps.alerts.output.get('more_pages') or false }}",
+              "keys": [
+                "alertCreationTime",
+                "title",
+                "severity",
+                "category",
+                "status",
+                "detectionSource",
+                "mitreTechniques",
+                "threatName"
+              ]
+            },
+            {
+              "title": "Installed software",
+              "rows": "{{ (steps.software.output.get('all_items') or []) if steps.software.output.get('status') == 200 and steps.software.output.get('body') is mapping else [] }}",
+              "note": "{{ '' if steps.software.output.get('status') == 200 and steps.software.output.get('body') is mapping else 'could not be read (HTTP ' ~ (steps.software.output.get('status') or 'no answer') ~ ')' }}",
+              "more": "{{ steps.software.output.get('more_pages') or false }}",
+              "keys": [
+                "name",
+                "vendor",
+                "weaknesses",
+                "publicExploit",
+                "activeAlert"
+              ]
+            },
+            {
+              "title": "Known vulnerabilities",
+              "rows": "{{ (steps.vulns.output.get('all_items') or []) if steps.vulns.output.get('status') == 200 and steps.vulns.output.get('body') is mapping else [] }}",
+              "note": "{{ '' if steps.vulns.output.get('status') == 200 and steps.vulns.output.get('body') is mapping else 'could not be read (HTTP ' ~ (steps.vulns.output.get('status') or 'no answer') ~ ')' }}",
+              "more": "{{ steps.vulns.output.get('more_pages') or false }}",
+              "keys": [
+                "name",
+                "severity",
+                "cvssV3",
+                "publicExploit",
+                "exploitInKit"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e_start_has_asset",
+        "source": "start",
+        "target": "has_asset",
+        "source_handle": null
+      },
+      {
+        "id": "e_has_asset_no_asset",
+        "source": "has_asset",
+        "target": "no_asset",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_has_asset_guard",
+        "source": "has_asset",
+        "target": "guard",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_guard_find",
+        "source": "guard",
+        "target": "find",
+        "source_handle": null
+      },
+      {
+        "id": "e_find_lookup_ok",
+        "source": "find",
+        "target": "lookup_ok",
+        "source_handle": null
+      },
+      {
+        "id": "e_lookup_ok_save_lookup_failed",
+        "source": "lookup_ok",
+        "target": "save_lookup_failed",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_lookup_ok_match",
+        "source": "lookup_ok",
+        "target": "match",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_match_any",
+        "source": "match",
+        "target": "any",
+        "source_handle": null
+      },
+      {
+        "id": "e_any_save_not_found",
+        "source": "any",
+        "target": "save_not_found",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_any_one",
+        "source": "any",
+        "target": "one",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_one_save_ambiguous",
+        "source": "one",
+        "target": "save_ambiguous",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_one_users",
+        "source": "one",
+        "target": "users",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_users_alerts",
+        "source": "users",
+        "target": "alerts",
+        "source_handle": null
+      },
+      {
+        "id": "e_alerts_software",
+        "source": "alerts",
+        "target": "software",
+        "source_handle": null
+      },
+      {
+        "id": "e_software_vulns",
+        "source": "software",
+        "target": "vulns",
+        "source_handle": null
+      },
+      {
+        "id": "e_vulns_save_ok",
+        "source": "vulns",
+        "target": "save_ok",
+        "source_handle": null
+      }
+    ]
+  }
+}

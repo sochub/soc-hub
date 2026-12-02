@@ -20,6 +20,7 @@ class Tenant(Base):
     session_idle_minutes = Column(Integer, nullable=True)
     session_max_minutes = Column(Integer, nullable=True)
     guest_domain_allowlist = Column(JSON, nullable=False, default=list, server_default="[]")
+    device_sources = Column(JSON, nullable=True)  # device evidence settings, see app.device_evidence.config
     checklists = Column(Text, nullable=True)  # None = app.services.checklists.BUILTIN_TEXT
     root_causes = Column(JSON, nullable=True)  # None = app.models.case.DEFAULT_ROOT_CAUSES
     mcp_enabled = Column(Boolean, nullable=False, default=False, server_default=sa_false())

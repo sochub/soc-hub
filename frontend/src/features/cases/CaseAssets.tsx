@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import DeviceEvidence from './DeviceEvidence';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Trash2, X, Server, User as UserIcon, Globe, Network, Box } from 'lucide-react';
 import { api } from '../../api/client';
@@ -138,6 +139,7 @@ export default function CaseAssets({ caseId }: { caseId: number }) {
                                     {a.tags.map((t) => <Badge key={t}>#{t}</Badge>)}
                                 </div>
                             )}
+                            {(a.asset_type === 'host' || a.asset_type === 'ip') && <DeviceEvidence caseId={caseId} assetId={a.id} canPull={!!canEdit} />}
                         </article>
                     );
                 })}

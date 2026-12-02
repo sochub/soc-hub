@@ -1,0 +1,390 @@
+{
+  "key": "device-evidence-sentinelone",
+  "name": "Device evidence: SentinelOne",
+  "vendor": "SentinelOne",
+  "kind": "triage",
+  "description": "Started for a case asset: finds that agent in SentinelOne and stores its record, the threats on it since the day before the case and its installed applications. Read-only.",
+  "trigger_type": "manual",
+  "trigger_filter": null,
+  "params": [
+    {
+      "key": "S1_CONSOLE",
+      "label": "SentinelOne console host",
+      "placeholder": "usea1-acme.sentinelone.net",
+      "help": "Your management console host name, as in the browser address bar. Host only, no https://."
+    }
+  ],
+  "secrets": [
+    {
+      "name": "S1_API_TOKEN",
+      "description": "API token of a SentinelOne service user with a Viewer role.",
+      "hosts": [
+        "%%S1_CONSOLE%%"
+      ]
+    }
+  ],
+  "setup": "## SentinelOne side\nA service user (**Settings > Users > Service Users**) with the **Viewer** role, scoped to the Account or Site holding the endpoints. The disconnect workflow needs a role that can act; a separate Viewer token keeps this one unable to change anything.\n\n## What it reads\n- `GET /web/api/v2.1/agents?computerName__like=<name>` (or `networkInterfaceInet__contains` for an IP asset), by cursor.\n- `GET /web/api/v2.1/threats?agentIds=<id>&createdAt__gte=<window>`, by cursor, up to 3 pages.\n- `GET /web/api/v2.1/agents/applications?ids=<id>`.\n\n## How it runs\nInstall, add the secrets, then **enable** the workflow. It is started for one asset: by **Pull device evidence** on a host or IP asset of a case, and by AI triage for the case's hosts. It is not meant to be run from the workflow list (it stops with a message when it has no asset).\n\n## What it never does\nNo remote shell, no live response, no containment: read requests only. The organization's never-query list (Settings > Device evidence) is checked before the lookup and again on the device it returns; a refused host is recorded and nothing is read from it.\n\n## Failures\nEach request retries timeouts and HTTP 5xx (twice), and waits on HTTP 429. A request that still fails does not stop the run: that part of the evidence says it could not be read, with the HTTP status only.\n\n**Not verified against a live tenant**: written from the vendor's published API. If a field differs in your tenant it shows as an empty cell; adjust the request or the keys in this workflow.",
+  "graph": {
+    "nodes": [
+      {
+        "id": "start",
+        "type": "trigger",
+        "position": {
+          "x": 250,
+          "y": 40
+        },
+        "config": {}
+      },
+      {
+        "id": "has_asset",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 160
+        },
+        "config": {
+          "expression": "trigger.get('asset') is mapping and (trigger.asset.hostname ~ trigger.asset.address) | length > 0 and (trigger.asset.hostname ~ trigger.asset.address) | length < 300 and \"'\" not in (trigger.asset.hostname ~ trigger.asset.address) and '\\\\' not in (trigger.asset.hostname ~ trigger.asset.address) and ' ' not in (trigger.asset.hostname ~ trigger.asset.address)"
+        }
+      },
+      {
+        "id": "no_asset",
+        "type": "fail",
+        "position": {
+          "x": 560,
+          "y": 280
+        },
+        "config": {
+          "message": "Device evidence workflows are started for one asset: use Pull device evidence on a host or IP asset of a case (AI triage also starts them)."
+        }
+      },
+      {
+        "id": "guard",
+        "type": "device_guard",
+        "position": {
+          "x": 250,
+          "y": 400
+        },
+        "config": {
+          "tool": "SentinelOne",
+          "hostname": "{{ trigger.asset.hostname }}"
+        }
+      },
+      {
+        "id": "find",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 520
+        },
+        "config": {
+          "headers": {
+            "Authorization": "ApiToken {{ secrets.S1_API_TOKEN }}",
+            "Accept": "application/json"
+          },
+          "on_rate_limit": "retry",
+          "method": "GET",
+          "url": "https://%%S1_CONSOLE%%/web/api/v2.1/agents?{{ ('computerName__like=' ~ ((trigger.asset.hostname).split('.')[0] | urlencode)) if trigger.asset.hostname else ('networkInterfaceInet__contains=' ~ (trigger.asset.address | urlencode)) }}&limit=100",
+          "paginate": {
+            "mode": "cursor",
+            "items": "data",
+            "param": "cursor",
+            "next": "pagination.nextCursor",
+            "max_pages": 3
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "lookup_ok",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 640
+        },
+        "config": {
+          "expression": "steps.find.output.get('status') == 200 and steps.find.output.get('body') is mapping"
+        }
+      },
+      {
+        "id": "save_lookup_failed",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 760
+        },
+        "config": {
+          "tool": "SentinelOne",
+          "status": "error",
+          "detail": "SentinelOne: the device lookup failed (HTTP {{ steps.find.output.get('status') or 'no answer' }}). Check the credential and its read access."
+        }
+      },
+      {
+        "id": "match",
+        "type": "device_guard",
+        "position": {
+          "x": 250,
+          "y": 880
+        },
+        "config": {
+          "tool": "SentinelOne",
+          "hostname": "{{ trigger.asset.hostname }}",
+          "candidates": "{{ steps.find.output.get('all_items') or steps.find.output.body.get('data') or [] }}",
+          "name_key": "computerName"
+        }
+      },
+      {
+        "id": "any",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 1000
+        },
+        "config": {
+          "expression": "steps.match.output.count > 0"
+        }
+      },
+      {
+        "id": "save_not_found",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 1120
+        },
+        "config": {
+          "tool": "SentinelOne",
+          "status": "not_found",
+          "detail": "no device named {{ trigger.asset.hostname or trigger.asset.address }} in SentinelOne"
+        }
+      },
+      {
+        "id": "one",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 1240
+        },
+        "config": {
+          "expression": "steps.match.output.count == 1"
+        }
+      },
+      {
+        "id": "save_ambiguous",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 1360
+        },
+        "config": {
+          "tool": "SentinelOne",
+          "status": "ambiguous",
+          "detail": "{{ steps.match.output.count }} devices match {{ trigger.asset.hostname or trigger.asset.address }}; none was queried",
+          "sections": [
+            {
+              "title": "Matching devices",
+              "rows": "{{ steps.match.output.matches }}",
+              "keys": [
+                "id",
+                "computerName",
+                "osType",
+                "lastActiveDate",
+                "externalIp",
+                "serialNumber"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "threats",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 1480
+        },
+        "config": {
+          "headers": {
+            "Authorization": "ApiToken {{ secrets.S1_API_TOKEN }}",
+            "Accept": "application/json"
+          },
+          "on_rate_limit": "retry",
+          "method": "GET",
+          "url": "https://%%S1_CONSOLE%%/web/api/v2.1/threats?agentIds={{ steps.match.output.device.get('id') | urlencode }}&createdAt__gte={{ trigger.since | urlencode }}&sortBy=createdAt&sortOrder=desc&limit=100",
+          "paginate": {
+            "mode": "cursor",
+            "items": "data",
+            "param": "cursor",
+            "next": "pagination.nextCursor",
+            "max_pages": 3
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "apps",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 1600
+        },
+        "config": {
+          "headers": {
+            "Authorization": "ApiToken {{ secrets.S1_API_TOKEN }}",
+            "Accept": "application/json"
+          },
+          "on_rate_limit": "retry",
+          "method": "GET",
+          "url": "https://%%S1_CONSOLE%%/web/api/v2.1/agents/applications?ids={{ steps.match.output.device.get('id') | urlencode }}"
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "save_ok",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 250,
+          "y": 1720
+        },
+        "config": {
+          "tool": "SentinelOne",
+          "status": "{{ 'ok' if steps.match.output.device.get('isActive') else 'offline' }}",
+          "detail": "{{ '' if steps.match.output.device.get('isActive') else ('offline, last seen ' ~ (steps.match.output.device.get('lastActiveDate') or 'unknown') ~ '; showing what SentinelOne already holds') }}",
+          "device": {
+            "id": "{{ steps.match.output.device.get('id') }}",
+            "hostname": "{{ steps.match.output.device.get('computerName') }}",
+            "os": "{{ steps.match.output.device.get('osType') }}",
+            "os_version": "{{ (steps.match.output.device.get('osName') or '') ~ ' ' ~ (steps.match.output.device.get('osRevision') or '') }}",
+            "last_seen": "{{ steps.match.output.device.get('lastActiveDate') }}",
+            "user": "{{ steps.match.output.device.get('lastLoggedInUserName') }}",
+            "ip": "{{ steps.match.output.device.get('lastIpToMgmt') or steps.match.output.device.get('externalIp') }}",
+            "serial": "{{ steps.match.output.device.get('serialNumber') }}",
+            "online": "{{ steps.match.output.device.get('isActive') is true }}",
+            "healthy": "{{ steps.match.output.device.get('isActive') is true and not steps.match.output.device.get('isDecommissioned') }}"
+          },
+          "queries": [
+            "agent record",
+            "threats since {{ trigger.since }}",
+            "installed applications"
+          ],
+          "sections": [
+            {
+              "title": "Threats on the device",
+              "rows": "{{ (steps.threats.output.get('all_items') or []) if steps.threats.output.get('status') == 200 and steps.threats.output.get('body') is mapping else [] }}",
+              "note": "{{ '' if steps.threats.output.get('status') == 200 and steps.threats.output.get('body') is mapping else 'could not be read (HTTP ' ~ (steps.threats.output.get('status') or 'no answer') ~ ')' }}",
+              "more": "{{ steps.threats.output.get('more_pages') or false }}",
+              "keys": [
+                "threatInfo.createdAt",
+                "threatInfo.threatName",
+                "threatInfo.classification",
+                "threatInfo.confidenceLevel",
+                "threatInfo.analystVerdict",
+                "threatInfo.mitigationStatus",
+                "threatInfo.filePath",
+                "threatInfo.sha1",
+                "threatInfo.originatorProcess",
+                "threatInfo.processUser",
+                "indicators.description"
+              ]
+            },
+            {
+              "title": "Installed applications",
+              "rows": "{{ (steps.apps.output.body.get('data') or []) if steps.apps.output.get('status') == 200 and steps.apps.output.get('body') is mapping else [] }}",
+              "note": "{{ '' if steps.apps.output.get('status') == 200 and steps.apps.output.get('body') is mapping else 'could not be read (HTTP ' ~ (steps.apps.output.get('status') or 'no answer') ~ ')' }}",
+              "keys": [
+                "name",
+                "version",
+                "publisher",
+                "installedDate"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e_start_has_asset",
+        "source": "start",
+        "target": "has_asset",
+        "source_handle": null
+      },
+      {
+        "id": "e_has_asset_no_asset",
+        "source": "has_asset",
+        "target": "no_asset",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_has_asset_guard",
+        "source": "has_asset",
+        "target": "guard",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_guard_find",
+        "source": "guard",
+        "target": "find",
+        "source_handle": null
+      },
+      {
+        "id": "e_find_lookup_ok",
+        "source": "find",
+        "target": "lookup_ok",
+        "source_handle": null
+      },
+      {
+        "id": "e_lookup_ok_save_lookup_failed",
+        "source": "lookup_ok",
+        "target": "save_lookup_failed",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_lookup_ok_match",
+        "source": "lookup_ok",
+        "target": "match",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_match_any",
+        "source": "match",
+        "target": "any",
+        "source_handle": null
+      },
+      {
+        "id": "e_any_save_not_found",
+        "source": "any",
+        "target": "save_not_found",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_any_one",
+        "source": "any",
+        "target": "one",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_one_save_ambiguous",
+        "source": "one",
+        "target": "save_ambiguous",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_one_threats",
+        "source": "one",
+        "target": "threats",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_threats_apps",
+        "source": "threats",
+        "target": "apps",
+        "source_handle": null
+      },
+      {
+        "id": "e_apps_save_ok",
+        "source": "apps",
+        "target": "save_ok",
+        "source_handle": null
+      }
+    ]
+  }
+}

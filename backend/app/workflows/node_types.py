@@ -23,6 +23,8 @@ NODE_TYPES = {
     "email_ask_user":      {"required": ["email", "message"], "raw": [], "alert_only": False},
     "case_task_complete":  {"required": [], "raw": [], "alert_only": False},
     "run_workflow":        {"required": [], "raw": [], "alert_only": False},
+    "device_guard":        {"required": ["hostname"], "raw": [], "alert_only": False},
+    "device_evidence_save": {"required": ["tool", "status"], "raw": [], "alert_only": False},
 }
 
 MAX_NODES = 50
