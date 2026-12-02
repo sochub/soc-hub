@@ -140,8 +140,11 @@ def test_triage_task_passes_triage_tenant(monkeypatch):
     async def nothing_gathered(*a, **k):
         return {}
     monkeypatch.setattr(triage_task.gather, "gather", nothing_gathered)  # no database in this test
+    async def no_lists(*a, **k):
+        return []
+    monkeypatch.setattr(triage_task.checklists, "for_tenant", no_lists)  # no database in this test
 
-    triage_row = SimpleNamespace(id=9, case_id=7, tenant_id=42, status="pending", error_message=None)
+    triage_row = SimpleNamespace(id=9, case_id=7, tenant_id=42, status="pending", error_message=None, checklist=None)
     case_row = SimpleNamespace(id=7, title="t", description="d", tags=[])
     firsts = [triage_row, case_row]
 

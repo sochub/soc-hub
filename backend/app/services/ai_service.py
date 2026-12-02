@@ -769,6 +769,28 @@ class AIService:
                 out.append(line)
         return out[:PROFILE_SUGGESTIONS]
 
+    async def answer_checklist(self, questions: List[str], case_text: str) -> List[dict]:
+        """One answer per checklist question, each with the words of the case it rests on: [{"n", "answer",
+        "evidence"}]. [] when the model is unavailable or answers nothing usable; the caller checks every quote
+        against the case (checklists.settle), so an invented one counts as unknown."""
+        system = (
+            "You answer an investigation checklist for a SOC case, using ONLY what the case text says. For each "
+            "numbered question give a short answer and, as evidence, the exact words copied from the case that "
+            "support it. When the case does not say, the answer is \"unknown\" and evidence is null. Never guess.\n"
+            'Output ONLY strict JSON: {"answers": [{"n": 1, "answer": "...", "evidence": "exact words from the case"}]}'
+        )
+        asked = "\n".join(f"{i}. {q}" for i, q in enumerate(questions, 1))
+        try:
+            text = await self._complete([
+                {"role": "system", "content": system},
+                {"role": "user", "content": f"{fence(_sanitize_text(case_text, 6000))}\n\nQuestions:\n{asked}"},
+            ], temperature=0, json_mode=True)
+        except AIError:
+            return []
+        data = _parse_json_reply(text) or {}
+        answers = data.get("answers")
+        return [a for a in answers if isinstance(a, dict)] if isinstance(answers, list) else []
+
     async def generate_triage(self, case_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """LLM-only triage for a new/updated case: proposed severity, tags, and
         a short next-steps note. Returns None if the AI provider is unavailable or the
@@ -815,7 +837,11 @@ class AIService:
             + (f"\n{format_precedents(case_data['similar_closed_cases'])}"
                if case_data.get("similar_closed_cases") is not None else "")
             + (f"\n{format_gathered(case_data['gathered'])}" if case_data.get("gathered") else "")
+            + (f"\n{case_data['checklist']}" if case_data.get("checklist") else "")
         )
+        if case_data.get("checklist"):
+            system += ("\nThe checklist lists what is already answered from the case. A question marked unknown is "
+                       "NOT answered: do not assume its answer, and say in next_steps which unknown to check first.")
         try:
             text = await self._complete([
                 {"role": "system", "content": system},
