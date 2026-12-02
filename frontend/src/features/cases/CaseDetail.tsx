@@ -11,6 +11,7 @@ import EditCaseModal from './EditCaseModal';
 import CloseCaseModal from './CloseCaseModal';
 import { CASE_STATUSES, statusLabel } from './statuses';
 import { outcomeLabel } from './outcomes';
+import { closureLabel } from './closure';
 import PageContainer from '../../components/layout/PageContainer';
 import Modal from '../../components/layout/Modal';
 import CaseTasks from './CaseTasks';
@@ -343,7 +344,7 @@ export default function CaseDetail() {
                     </div>
                     {setStatus.isError && <p role="alert" className="mb-3 text-sm text-severity-critical">Could not change the status. Try again, or use Edit to see what is blocking it.</p>}
                     {id && isAdmin && <DeleteCaseModal caseId={parseInt(id)} title={caseData.title} open={showDelete} onClose={() => setShowDelete(false)} />}
-                    {id && <CloseCaseModal caseId={parseInt(id)} open={showClose} onClose={() => setShowClose(false)} onClosed={() => setShowClose(false)} />}
+                    {id && <CloseCaseModal caseId={parseInt(id)} open={showClose} onClose={() => setShowClose(false)} onClosed={() => setShowClose(false)} initial={caseData} />}
 
                     {isClosed && (
                         <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-line bg-surface px-4 py-3 text-sm">
@@ -353,6 +354,22 @@ export default function CaseDetail() {
                             <button type="button" onClick={() => selectTab('report')} className="ml-auto text-accent hover:underline rounded-sm focus-visible:outline-2 focus-visible:outline-accent">Open report</button>
                         </div>
                     )}
+                    {['resolved', 'closed'].includes(caseData.status) && (() => {
+                        // Asked for once the case is resolved or closed; never needed to get there.
+                        const facts = ([
+                            ['Found by', caseData.found_by && closureLabel(caseData.found_by)],
+                            ['Root cause', caseData.root_cause && closureLabel(caseData.root_cause) + (caseData.root_cause_detail ? `: ${caseData.root_cause_detail}` : '')],
+                            ['Avoidable', caseData.avoidable && closureLabel(caseData.avoidable) + (caseData.prevention ? `: ${caseData.prevention}` : '')],
+                        ] as const).filter((f): f is readonly [typeof f[0], string] => !!f[1]);
+                        return (
+                            <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-fg-2">
+                                {facts.map(([k, v]) => <span key={k} className="truncate max-w-md" title={v}><span className="text-fg-3">{k}:</span> {v}</span>)}
+                                <button type="button" onClick={() => setShowEditModal(true)} className="text-accent hover:underline rounded-sm focus-visible:outline-2 focus-visible:outline-accent">
+                                    {facts.length === 3 ? 'Edit' : facts.length ? 'Complete the closure details' : 'Add how it was found, the root cause and whether it was avoidable'}
+                                </button>
+                            </div>
+                        );
+                    })()}
 
                     {caseData.description && (
                         <div className="mb-4 max-w-[75ch]">

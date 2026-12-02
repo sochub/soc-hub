@@ -189,6 +189,7 @@ async def promote_alert(db: AsyncSession, *, alert: Alert, case: Case, user_id: 
     """Link the alert to the case and copy its indicators onto the case as artifacts."""
     alert.case_id = case.id
     alert.status = "promoted"
+    case.found_by = case.found_by or "alert"  # a case that came from an alert starts with how it was found
     await add_alert_artifacts(db, case=case, alert=alert, user_id=user_id)
     await create_audit_log(db=db, entity_type="alert", entity_id=alert.id, action="alert_promoted",
                            tenant_id=alert.tenant_id, user_id=user_id, changes={"case_id": case.id})

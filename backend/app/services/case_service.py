@@ -56,6 +56,14 @@ def require_closure_fields(data: dict, case: Optional[Case] = None) -> None:
                                     f"{'are' if len(missing) > 1 else 'is'} required to close a case")
 
 
+async def root_causes(db: AsyncSession, tenant_id: int) -> list:
+    """The organization's root-cause list (its own once an admin edited it, else the built-in one)."""
+    from app.models.case import DEFAULT_ROOT_CAUSES
+    from app.models.tenant import Tenant
+    own = (await db.execute(select(Tenant.root_causes).where(Tenant.id == tenant_id))).scalar()
+    return list(own or DEFAULT_ROOT_CAUSES)
+
+
 # Case fields a PUT may omit but never set to null.
 NOT_NULL = ("title", "status", "severity", "source")
 
@@ -128,6 +136,10 @@ async def apply_case_update(db: AsyncSession, *, case: Case, update_data: dict, 
     await db.flush()
     await db.refresh(case, with_for_update=True)
     require_closure_fields(update_data, case)  # before any field is set: a refusal leaves the case untouched
+    cause = update_data.get("root_cause")
+    if cause is not None and cause != case.root_cause and cause not in await root_causes(db, case.tenant_id):
+        # A value already on the case stays valid after the organization edits its list; a new one must be on it.
+        raise HTTPException(status_code=422, detail="root_cause must be one of the organization's root causes")
     changes = {}
     for field, value in update_data.items():
         old_value = getattr(case, field)

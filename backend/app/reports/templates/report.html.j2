@@ -220,6 +220,14 @@ tr { page-break-inside: avoid; }
   <h3>Closing note</h3>
   <div class="callout prose">{{ c.closing_note }}</div>
   {%- endif %}
+  {%- if c.get("found_by") or c.get("root_cause") or c.get("avoidable") %}
+  <h3>How it was found and why it happened</h3>
+  <dl class="facts">
+    {%- if c.get("found_by") %}<dt>How it was found</dt><dd>{{ c.found_by | replace("_", " ") | capitalize }}</dd>{% endif %}
+    {%- if c.get("root_cause") %}<dt>Root cause</dt><dd>{{ c.root_cause | capitalize }}{% if c.get("root_cause_detail") %}: {{ c.root_cause_detail }}{% endif %}</dd>{% endif %}
+    {%- if c.get("avoidable") %}<dt>Avoidable</dt><dd>{{ c.avoidable | capitalize }}{% if c.get("prevention") %}: {{ c.prevention }}{% endif %}</dd>{% endif %}
+  </dl>
+  {%- endif %}
   <dl class="facts">
     <dt>Evidence files</dt><dd>{{ report.evidence | length }}</dd>
     <dt>Tags</dt><dd>{{ c.tags | join(", ") if c.tags else "—" }}</dd>

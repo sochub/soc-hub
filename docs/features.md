@@ -5,6 +5,22 @@ report on incidents. It is **not a SIEM** and doesn't replace one: it doesn't co
 run detection rules. Alerts from your SIEM, EDR, email security and other tools come in through webhooks or scheduled
 pull workflows, and the work on them happens here.
 
+## Case closure details
+
+Three optional facts on a case, asked for when it is resolved or closed and editable later. They never block a
+close.
+
+- **How it was found**: alert, user report, threat hunt, third party, security brief or other. A case promoted
+  from an alert starts as "alert"; one opened from a security brief starts as "security brief".
+- **Root cause**: picked from the organization's list, with free-text details. Admins edit the list under
+  Settings → Root causes; a case keeps the root cause it already has when the list changes.
+- **Avoidable**: yes, no or unknown, with what would have prevented it.
+
+Where they appear: the close dialogs (case page and board), Edit case, the case page of a resolved or closed case,
+the incident report PDF, `PUT /api/v1/cases/{id}`, the `update_case` and `get_case` MCP tools, and the audit log
+(every change, with the old and new value). The case list filters on each (`found_by`, `root_cause`, `avoidable`;
+`not_set` finds cases still missing one). The choices come from `GET /api/v1/cases/closure-options`.
+
 ## Cases & investigation
 
 Create and work security cases with severity/status, tags, a description, attached **artifacts**, **assets** and
