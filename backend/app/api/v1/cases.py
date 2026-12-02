@@ -13,11 +13,12 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.audit.context import audit_read
 from app.escalations import service as esc
 from app.api import deps
-from app.models.case import Case, CaseSeverity, CaseStatus, TimelineEvent
+from app.models.case import AVOIDABLE, Case, CaseSeverity, CaseStatus, TimelineEvent
+from app.models.tenant import Tenant
 from app.models.membership import TenantMembership
 from app.models.slack_integration import SlackIntegration
 from app.models.user import User
-from app.services import case_delete, status_history, task_service
+from app.services import case_delete, case_service, status_history, task_service
 from app.services.slack_service import SlackError, load_integration
 from app.schemas import case as case_schema
 from app.services.case_service import (
@@ -113,6 +114,9 @@ async def read_cases(
     sla: Optional[str] = Query(None, pattern="^(breached|at_risk|pressure)$",
                                description="Overall SLA state; pressure = at risk or breached."),
     outcome: Optional[str] = Query(None, pattern=r"^[a-z_]{1,40}$", description="A closure outcome, or not_set."),
+    source: Optional[str] = Query(None, max_length=100, description="How the case was found (its source)."),
+    root_cause: Optional[str] = Query(None, max_length=64, description="A root cause, or not_set."),
+    avoidable: Optional[str] = Query(None, pattern=r"^(yes|no|unknown|not_set)$"),
     created_from: Optional[datetime] = Query(None, description="Created at or after this instant."),
     created_before: Optional[datetime] = Query(None, description="Created before this instant."),
     sort: str = Query("-created_at", pattern="^-?(created_at|updated_at|severity|id)$"),
@@ -139,6 +143,11 @@ async def read_cases(
         conds.append(cast(Case.tags, JSONB).contains([tag]))
     if outcome:
         conds.append(Case.outcome.is_(None) if outcome == "not_set" else Case.outcome == outcome)
+    if source:
+        conds.append(func.lower(Case.source) == source.lower())  # integrations write "SIEM", the form "siem"
+    for column, wanted in ((Case.root_cause, root_cause), (Case.avoidable, avoidable)):
+        if wanted:
+            conds.append(column.is_(None) if wanted == "not_set" else column == wanted)
     if created_from:
         conds.append(Case.created_at >= created_from)
     if created_before:
@@ -186,6 +195,34 @@ async def read_tags(
         if tags:
             all_tags.extend(tags)
     return list(set(all_tags))
+
+@router.get("/closure-options")
+async def closure_options(
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: User = Depends(deps.get_current_active_user),
+    tenant_id: int = Depends(deps.get_effective_tenant_id),
+) -> Any:
+    """The choices for a case's closure fields: fixed ones, and this organization's root-cause list."""
+    return {"avoidable": list(AVOIDABLE), "root_causes": await case_service.root_causes(db, tenant_id)}
+
+
+@router.put("/closure-options")
+async def update_closure_options(
+    body: case_schema.ClosureOptionsIn,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: User = Depends(deps.require_admin),
+    tenant_id: int = Depends(deps.get_effective_tenant_id),
+) -> Any:
+    """Replace the organization's root-cause list (admins). Cases keep the root cause they already have."""
+    tenant = (await db.execute(select(Tenant).where(Tenant.id == tenant_id))).scalars().one()
+    before = await case_service.root_causes(db, tenant_id)
+    tenant.root_causes = body.root_causes
+    await create_audit_log(db=db, entity_type="tenant", entity_id=tenant_id, action="root_causes_updated",
+                           tenant_id=tenant_id, user_id=current_user.id,
+                           changes={"root_causes": {"from": before, "to": body.root_causes}})
+    await db.commit()
+    return {"avoidable": list(AVOIDABLE), "root_causes": body.root_causes}
+
 
 @router.post("/", response_model=case_schema.Case)
 async def create_case(

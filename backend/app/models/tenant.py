@@ -20,6 +20,7 @@ class Tenant(Base):
     session_idle_minutes = Column(Integer, nullable=True)
     session_max_minutes = Column(Integer, nullable=True)
     guest_domain_allowlist = Column(JSON, nullable=False, default=list, server_default="[]")
+    root_causes = Column(JSON, nullable=True)  # None = app.models.case.DEFAULT_ROOT_CAUSES
     mcp_enabled = Column(Boolean, nullable=False, default=False, server_default=sa_false())
     # Security briefs (app/services/briefs.py): off by default; built-in source ids this organization switched off.
     briefs_enabled = Column(Boolean, nullable=False, default=False, server_default=sa_false())

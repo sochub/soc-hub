@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import type { CaseEditPayload } from '../../types';
 import Modal, { modalInput, modalLabel, btnPrimary, btnSecondary } from '../../components/layout/Modal';
 import { CASE_OUTCOMES } from './outcomes';
+import ClosureFields from './ClosureFields';
+import { CASE_SOURCES, closureOf, closurePayload, type Closure } from './closure';
 
 interface EditCaseModalProps {
     show: boolean;
@@ -16,6 +18,8 @@ interface EditCaseModalProps {
         tags: string[];
         outcome?: string | null;
         closing_note?: string | null;
+        root_cause?: string | null; root_cause_detail?: string | null;
+        avoidable?: string | null; prevention?: string | null;
     };
     onSubmit: (data: CaseEditPayload) => void;
     isSubmitting: boolean;
@@ -23,6 +27,7 @@ interface EditCaseModalProps {
 }
 
 export default function EditCaseModal({ show, onClose, caseData, onSubmit, isSubmitting, error }: EditCaseModalProps) {
+    const [closure, setClosure] = useState<Closure>(closureOf(caseData));
     const [formData, setFormData] = useState({
         title: '',
         description: '',
@@ -46,9 +51,12 @@ export default function EditCaseModal({ show, onClose, caseData, onSubmit, isSub
                 closing_note: caseData.closing_note || '',
                 reason: ''
             });
+            setClosure(closureOf(caseData));
         }
     }, [caseData, show]);
 
+    // Asked for once the case is resolved or closed; shown earlier too when something is already set.
+    const showClosure = ['resolved', 'closed'].includes(caseData.status) || Object.values(closureOf(caseData)).some(Boolean);
     const [localError, setLocalError] = useState<string | null>(null);
     const isClosed = caseData.status === 'closed';
     const handleSubmit = () => {
@@ -65,6 +73,7 @@ export default function EditCaseModal({ show, onClose, caseData, onSubmit, isSub
             ...rest,
             ...(changed && reason.trim() ? { reason: reason.trim() } : {}),
             ...(isClosed ? { outcome: formData.outcome || null, closing_note: formData.closing_note || null } : { outcome: undefined, closing_note: undefined }),
+            ...(showClosure ? closurePayload(closure) : {}),
             tags: tagsArray
         });
         // the parent closes the modal on success, so a failed save keeps the form and shows why
@@ -125,18 +134,15 @@ export default function EditCaseModal({ show, onClose, caseData, onSubmit, isSub
                         </select>
                     </div>
                     <div>
-                        <label htmlFor="edit-case-source" className={modalLabel}>Source</label>
+                        <label htmlFor="edit-case-source" className={modalLabel}>Source (how it was found)</label>
                         <select
                             id="edit-case-source"
                             value={formData.source}
                             onChange={(e) => setFormData({ ...formData, source: e.target.value })}
                             className={modalInput}
                         >
-                            <option value="user-reported">User reported</option>
-                            <option value="siem">SIEM</option>
-                            <option value="email">Email</option>
-                            <option value="phone">Phone</option>
-                            <option value="other">Other</option>
+                            {[...CASE_SOURCES, ...(CASE_SOURCES.some(([v]) => v === formData.source) ? [] : [[formData.source, formData.source]])]
+                                .map(([v, label]) => <option key={v} value={v}>{label}</option>)}
                         </select>
                     </div>
                 </div>
@@ -192,6 +198,7 @@ export default function EditCaseModal({ show, onClose, caseData, onSubmit, isSub
                     />
                 </div>
                 </>}
+                {showClosure && <ClosureFields idPrefix="edit-case" value={closure} onChange={setClosure} />}
             </div>
         </Modal>
     );

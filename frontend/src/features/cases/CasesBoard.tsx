@@ -8,6 +8,8 @@ import Modal from '../../components/layout/Modal';
 import { Button, ErrorState, Label, Select, SeverityStamp, Textarea } from '../../components/ui';
 import { CASE_STATUSES, statusLabel } from './statuses';
 import { CASE_OUTCOMES } from './outcomes';
+import ClosureFields from './ClosureFields';
+import { closureOf, closurePayload, type Closure } from './closure';
 import type { SLAStatus } from '../../types';
 import { getPage, OPEN_CASE_STATUSES, type Page } from '../../api/paging';
 
@@ -20,9 +22,11 @@ export interface BoardCase {
     sla_overall_status?: SLAStatus | null;
     outcome?: string | null;
     closing_note?: string | null;
+    root_cause?: string | null; root_cause_detail?: string | null;
+    avoidable?: string | null; prevention?: string | null;
 }
 
-type Move = { id: number; status: string; outcome?: string; closing_note?: string };
+type Move = { id: number; status: string; outcome?: string; closing_note?: string } & Partial<Record<keyof Closure, string | null>>;
 
 const errorDetail = (e: unknown) => {
     const d = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
@@ -52,7 +56,7 @@ export default function CasesBoard({ filters, status: statusFilter }: {
     const [dragOver, setDragOver] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     // Dropping on Closed asks for the outcome + closing note first; the card stays put until confirmed.
-    const [closing, setClosing] = useState<{ id: number; outcome: string; closing_note: string } | null>(null);
+    const [closing, setClosing] = useState<{ id: number; outcome: string; closing_note: string; closure: Closure } | null>(null);
 
     const move = useMutation({
         mutationFn: ({ id, ...body }: Move) => api.put(`/cases/${id}`, body),
@@ -80,7 +84,7 @@ export default function CasesBoard({ filters, status: statusFilter }: {
     const moveTo = (id: number, status: string) => {
         const c = cases.find(x => x.id === id);
         if (!c || c.status === status) return;
-        if (status === 'closed') setClosing({ id, outcome: c.outcome ?? '', closing_note: c.closing_note ?? '' });
+        if (status === 'closed') setClosing({ id, outcome: c.outcome ?? '', closing_note: c.closing_note ?? '', closure: closureOf(c) });
         else move.mutate({ id, status });
     };
     const onDrop = (e: React.DragEvent, status: string) => {
@@ -92,7 +96,7 @@ export default function CasesBoard({ filters, status: statusFilter }: {
     const canClose = !!closing?.outcome && !!closing.closing_note.trim();
     const confirmClose = () => {
         if (!closing || !canClose) return;
-        move.mutate({ id: closing.id, status: 'closed', outcome: closing.outcome, closing_note: closing.closing_note });
+        move.mutate({ id: closing.id, status: 'closed', outcome: closing.outcome, closing_note: closing.closing_note, ...closurePayload(closing.closure) });
         setClosing(null);
     };
 
@@ -201,6 +205,7 @@ export default function CasesBoard({ filters, status: statusFilter }: {
                             maxLength={8000}
                         />
                     </div>
+                    <ClosureFields idPrefix="board-close" value={closing.closure} onChange={(closure) => setClosing({ ...closing, closure })} />
                 </div>
             )}
         </Modal>

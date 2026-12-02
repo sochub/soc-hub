@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pydantic import BaseModel, Field, field_validator, model_validator
 from app.schemas.escalation import EscalationSummary
 from app.services.avatars import avatar_version
-from app.models.case import CaseStatus, CaseSeverity, CASE_OUTCOMES
+from app.models.case import AVOIDABLE, CaseStatus, CaseSeverity, CASE_OUTCOMES
 
 
 class TimelineEventUser(BaseModel):
@@ -208,6 +208,11 @@ class CaseUpdate(BaseModel):
     guest_summary: Optional[str] = Field(None, max_length=4000)
     outcome: Optional[str] = None
     closing_note: Optional[str] = Field(None, max_length=8000)
+    # Closure fields: all optional, never required to close; null clears one.
+    root_cause: Optional[str] = Field(None, max_length=64)  # checked against the organization's list on write
+    root_cause_detail: Optional[str] = Field(None, max_length=2000)
+    avoidable: Optional[str] = None
+    prevention: Optional[str] = Field(None, max_length=2000)
     reason: Optional[str] = Field(None, max_length=300)  # not a column: why status/severity changed
 
     _null_tags = field_validator("tags", mode="before")(_tags_or_empty)
@@ -219,6 +224,32 @@ class CaseUpdate(BaseModel):
             raise ValueError(f"outcome must be one of {', '.join(CASE_OUTCOMES)}")
         return v
 
+    @field_validator("avoidable")
+    @classmethod
+    def _avoidable(cls, v):
+        if v is not None and v not in AVOIDABLE:
+            raise ValueError(f"avoidable must be one of {', '.join(AVOIDABLE)}")
+        return v
+
+    @field_validator("root_cause", "root_cause_detail", "prevention")
+    @classmethod
+    def _blank_is_null(cls, v):
+        return (v.strip() or None) if isinstance(v, str) else v
+
+
+class ClosureOptionsIn(BaseModel):
+    """The organization's root-cause list, as an admin saves it."""
+    root_causes: List[str] = Field(..., min_length=1, max_length=30)
+
+    @field_validator("root_causes")
+    @classmethod
+    def _clean(cls, v):
+        out = list(dict.fromkeys(" ".join(str(x).split()).lower() for x in v))
+        if any(not x or len(x) > 64 for x in out):
+            raise ValueError("each root cause is 1 to 64 characters")
+        return out
+
+
 class Case(CaseBase):
     id: int
     created_at: datetime
@@ -229,6 +260,10 @@ class Case(CaseBase):
     guest_summary: Optional[str] = None
     outcome: Optional[str] = None
     closing_note: Optional[str] = None
+    root_cause: Optional[str] = None
+    root_cause_detail: Optional[str] = None
+    avoidable: Optional[str] = None
+    prevention: Optional[str] = None
 
     # Computed, not stored — attached to the ORM object by the endpoint via
     # app.utils.sla.compute_sla_state before serialization.
