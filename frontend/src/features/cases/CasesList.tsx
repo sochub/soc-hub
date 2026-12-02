@@ -13,7 +13,7 @@ import { Button, EmptyState, ErrorState, Input, PageHeader, Pager, Select, Sever
 import { getPage, OPEN_CASE_STATUSES, showingText } from '../../api/paging';
 import { CASE_STATUSES } from './statuses';
 import { outcomeLabel } from './outcomes';
-import { closureLabel, useClosureOptions } from './closure';
+import { CASE_SOURCES, closureLabel, useClosureOptions } from './closure';
 
 interface Case {
     id: number;
@@ -35,8 +35,8 @@ const DAY = 86_400_000;
 // URL values the dashboards link with -> the list endpoint's parameters.
 const SLA_PARAM: Record<string, string> = { 'at_risk,breached': 'pressure', breached: 'breached', at_risk: 'at_risk' };
 // Filters live in the URL so they survive back navigation and can be linked to (Dashboard tiles do).
-const CLOSURE_FILTERS = ['found_by', 'root_cause', 'avoidable'] as const;
-const FILTER_KEYS = ['q', 'status', 'severity', 'tag', 'sla', 'owner', 'age', 'outcome', 'found_by', 'root_cause', 'avoidable', 'from', 'to'] as const;
+const CLOSURE_FILTERS = ['source', 'root_cause', 'avoidable'] as const;
+const FILTER_KEYS = ['q', 'status', 'severity', 'tag', 'sla', 'owner', 'age', 'outcome', 'source', 'root_cause', 'avoidable', 'from', 'to'] as const;
 // Age buckets match the dashboards' "open case aging" (backend stats._AGING): label -> [min, max) days.
 const AGE_BUCKETS: Record<string, [number, number]> = { '<1d': [0, 1], '1-3d': [1, 3], '3-7d': [3, 7], '7-30d': [7, 30], '>30d': [30, Infinity] };
 type FilterKey = typeof FILTER_KEYS[number];
@@ -57,7 +57,7 @@ export default function CasesList() {
     const ageFilter = searchParams.get('age');
     const outcomeFilter = searchParams.get('outcome');
     const { data: closureOptions } = useClosureOptions();
-    const closureFilters = { found_by: searchParams.get('found_by'), root_cause: searchParams.get('root_cause'), avoidable: searchParams.get('avoidable') };
+    const closureFilters = { source: searchParams.get('source'), root_cause: searchParams.get('root_cause'), avoidable: searchParams.get('avoidable') };
     const fromFilter = searchParams.get('from');
     const toFilter = searchParams.get('to');
     const [page, setPage] = useState(0);
@@ -232,9 +232,9 @@ export default function CasesList() {
                         setSearchParams((p) => { CLOSURE_FILTERS.forEach((k) => p.delete(k)); if (value) p.set(key, value); return p; }, { replace: true });
                     }}>
                     <option value="">Any closure details</option>
-                    {([['found_by', 'Found by', closureOptions?.found_by], ['root_cause', 'Root cause', closureOptions?.root_causes], ['avoidable', 'Avoidable', closureOptions?.avoidable]] as const).map(([k, label, options]) => (
+                    {([['source', 'Source', CASE_SOURCES.map(([v]) => v)], ['root_cause', 'Root cause', closureOptions?.root_causes], ['avoidable', 'Avoidable', closureOptions?.avoidable]] as const).map(([k, label, options]) => (
                         <optgroup key={k} label={label}>
-                            {[...(options ?? []), 'not_set'].map((o) => <option key={o} value={`${k}:${o}`}>{label}: {o === 'not_set' ? 'not set' : closureLabel(o).toLowerCase()}</option>)}
+                            {[...(options ?? []), ...(k === 'source' ? [] : ['not_set'])].map((o) => <option key={o} value={`${k}:${o}`}>{label}: {o === 'not_set' ? 'not set' : closureLabel(o).toLowerCase()}</option>)}
                         </optgroup>
                     ))}
                 </Select>

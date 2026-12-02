@@ -13,8 +13,8 @@ class CaseStatus(str, enum.Enum):
     RESOLVED = "resolved"
     CLOSED = "closed"
 
-# Closure fields (all optional): how the incident was discovered, and whether it could have been prevented.
-FOUND_BY = ("alert", "user_report", "threat_hunt", "third_party", "security_brief", "other")
+# Closure fields (all optional): why it happened and whether it could have been prevented. How it was found is
+# the case's `source`, set when the case is created.
 AVOIDABLE = ("yes", "no", "unknown")
 # The root-cause list an organization starts with; tenants.root_causes replaces it once an admin edits it.
 DEFAULT_ROOT_CAUSES = ["phishing", "stolen credentials", "unpatched software", "misconfiguration", "insider",
@@ -47,7 +47,6 @@ class Case(Base):
     playbook_template_id = Column(Integer, ForeignKey("playbook_templates.id", ondelete="SET NULL"), nullable=True)
     outcome = Column(String, nullable=True)
     closing_note = Column(Text, nullable=True)
-    found_by = Column(String(32), nullable=True)          # one of FOUND_BY
     root_cause = Column(String(64), nullable=True)        # an entry of the organization's root-cause list
     root_cause_detail = Column(Text, nullable=True)
     avoidable = Column(String(8), nullable=True)          # one of AVOIDABLE

@@ -18,8 +18,7 @@ export default function ClosureFields({ value, onChange, idPrefix }: { value: Cl
     return (
         <fieldset className="space-y-3">
             <legend className="text-xs text-fg-3 mb-1">Optional: used for the outcome metrics, never needed to close.</legend>
-            <div className="grid gap-3 sm:grid-cols-3">
-                {select('found_by', 'How it was found', data?.found_by ?? [])}
+            <div className="grid gap-3 sm:grid-cols-2">
                 {select('root_cause', 'Root cause', causes)}
                 {select('avoidable', 'Avoidable', data?.avoidable ?? [])}
             </div>

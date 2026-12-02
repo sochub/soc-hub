@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CASE_SOURCES } from './closure';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, ChevronLeft, Check } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -206,11 +207,7 @@ export default function NewCaseModal({ show, onClose, onSubmit, isSubmitting }: 
                                         onChange={(e) => setCaseData({ ...caseData, source: e.target.value })}
                                         className={modalInput}
                                     >
-                                        <option value="user-reported">User reported</option>
-                                        <option value="siem">SIEM</option>
-                                        <option value="email">Email</option>
-                                        <option value="phone">Phone</option>
-                                        <option value="other">Other</option>
+                                        {CASE_SOURCES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
                                     </select>
                                 </div>
                                 <div>

@@ -451,7 +451,7 @@ async def create_case_from_brief(
     title = ((body.title or "").strip() or item.title)[:500]
     case, triage_id = await case_service.create_case_record(db, tenant_id=tenant.id, user_id=current_user.id, data={
         "title": title, "description": briefs.case_description(item, source_name, ai), "severity": body.severity,
-        "tags": ["brief", item.kind], "source": "brief", "found_by": "security_brief"})
+        "tags": ["brief", item.kind], "source": "brief"})
     db.add(BriefCase(item_id=item_id, tenant_id=tenant.id, case_id=case.id, created_by=current_user.id))
     await db.commit()
     run_case_triage_task.delay(triage_id)

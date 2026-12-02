@@ -22,7 +22,7 @@ export interface BoardCase {
     sla_overall_status?: SLAStatus | null;
     outcome?: string | null;
     closing_note?: string | null;
-    found_by?: string | null; root_cause?: string | null; root_cause_detail?: string | null;
+    root_cause?: string | null; root_cause_detail?: string | null;
     avoidable?: string | null; prevention?: string | null;
 }
 

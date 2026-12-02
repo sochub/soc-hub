@@ -222,7 +222,7 @@ async def build_report(db, case, *, full: bool, generated_by) -> dict:
                  "owner": emails.get(case.owner_id), "created_at": aware(case.created_at),
                  "resolved_at": aware(case.resolved_at),
                  "outcome": case.outcome, "closing_note": case.closing_note,
-                 "found_by": case.found_by, "root_cause": case.root_cause,
+                 "source": case.source, "root_cause": case.root_cause,
                  "root_cause_detail": case.root_cause_detail, "avoidable": case.avoidable,
                  "prevention": case.prevention, "tags": list(case.tags or []),
                  "sla": {"response": sla["response_status"], "resolution": sla["resolution_status"]}},

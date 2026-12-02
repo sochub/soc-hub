@@ -298,7 +298,7 @@ export type SLAStatus = 'not_tracked' | 'met' | 'on_track' | 'at_risk' | 'breach
 export interface CaseEditPayload {
   title?: string; description?: string; severity?: string; status?: string; tags?: string[]; source?: string;
   outcome?: string | null; closing_note?: string | null; reason?: string;
-  found_by?: string | null; root_cause?: string | null; root_cause_detail?: string | null;
+  root_cause?: string | null; root_cause_detail?: string | null;
   avoidable?: string | null; prevention?: string | null;
 }
 
@@ -317,7 +317,6 @@ export interface Case {
   guest_summary?: string | null;
   outcome?: string | null;
   closing_note?: string | null;
-  found_by?: string | null;
   root_cause?: string | null;
   root_cause_detail?: string | null;
   avoidable?: string | null;

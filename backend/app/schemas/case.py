@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pydantic import BaseModel, Field, field_validator, model_validator
 from app.schemas.escalation import EscalationSummary
 from app.services.avatars import avatar_version
-from app.models.case import AVOIDABLE, CaseStatus, CaseSeverity, CASE_OUTCOMES, FOUND_BY
+from app.models.case import AVOIDABLE, CaseStatus, CaseSeverity, CASE_OUTCOMES
 
 
 class TimelineEventUser(BaseModel):
@@ -209,7 +209,6 @@ class CaseUpdate(BaseModel):
     outcome: Optional[str] = None
     closing_note: Optional[str] = Field(None, max_length=8000)
     # Closure fields: all optional, never required to close; null clears one.
-    found_by: Optional[str] = None
     root_cause: Optional[str] = Field(None, max_length=64)  # checked against the organization's list on write
     root_cause_detail: Optional[str] = Field(None, max_length=2000)
     avoidable: Optional[str] = None
@@ -225,12 +224,11 @@ class CaseUpdate(BaseModel):
             raise ValueError(f"outcome must be one of {', '.join(CASE_OUTCOMES)}")
         return v
 
-    @field_validator("found_by", "avoidable")
+    @field_validator("avoidable")
     @classmethod
-    def _closure_choice(cls, v, info):
-        allowed = FOUND_BY if info.field_name == "found_by" else AVOIDABLE
-        if v is not None and v not in allowed:
-            raise ValueError(f"{info.field_name} must be one of {', '.join(allowed)}")
+    def _avoidable(cls, v):
+        if v is not None and v not in AVOIDABLE:
+            raise ValueError(f"avoidable must be one of {', '.join(AVOIDABLE)}")
         return v
 
     @field_validator("root_cause", "root_cause_detail", "prevention")
@@ -262,7 +260,6 @@ class Case(CaseBase):
     guest_summary: Optional[str] = None
     outcome: Optional[str] = None
     closing_note: Optional[str] = None
-    found_by: Optional[str] = None
     root_cause: Optional[str] = None
     root_cause_detail: Optional[str] = None
     avoidable: Optional[str] = None

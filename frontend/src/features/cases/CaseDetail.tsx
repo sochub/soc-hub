@@ -357,7 +357,6 @@ export default function CaseDetail() {
                     {['resolved', 'closed'].includes(caseData.status) && (() => {
                         // Asked for once the case is resolved or closed; never needed to get there.
                         const facts = ([
-                            ['Found by', caseData.found_by && closureLabel(caseData.found_by)],
                             ['Root cause', caseData.root_cause && closureLabel(caseData.root_cause) + (caseData.root_cause_detail ? `: ${caseData.root_cause_detail}` : '')],
                             ['Avoidable', caseData.avoidable && closureLabel(caseData.avoidable) + (caseData.prevention ? `: ${caseData.prevention}` : '')],
                         ] as const).filter((f): f is readonly [typeof f[0], string] => !!f[1]);
@@ -365,7 +364,7 @@ export default function CaseDetail() {
                             <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-fg-2">
                                 {facts.map(([k, v]) => <span key={k} className="truncate max-w-md" title={v}><span className="text-fg-3">{k}:</span> {v}</span>)}
                                 <button type="button" onClick={() => setShowEditModal(true)} className="text-accent hover:underline rounded-sm focus-visible:outline-2 focus-visible:outline-accent">
-                                    {facts.length === 3 ? 'Edit' : facts.length ? 'Complete the closure details' : 'Add how it was found, the root cause and whether it was avoidable'}
+                                    {facts.length === 2 ? 'Edit' : facts.length ? 'Complete the closure details' : 'Add the root cause and whether it was avoidable'}
                                 </button>
                             </div>
                         );

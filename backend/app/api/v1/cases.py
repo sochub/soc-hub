@@ -13,7 +13,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.audit.context import audit_read
 from app.escalations import service as esc
 from app.api import deps
-from app.models.case import AVOIDABLE, FOUND_BY, Case, CaseSeverity, CaseStatus, TimelineEvent
+from app.models.case import AVOIDABLE, Case, CaseSeverity, CaseStatus, TimelineEvent
 from app.models.tenant import Tenant
 from app.models.membership import TenantMembership
 from app.models.slack_integration import SlackIntegration
@@ -114,7 +114,7 @@ async def read_cases(
     sla: Optional[str] = Query(None, pattern="^(breached|at_risk|pressure)$",
                                description="Overall SLA state; pressure = at risk or breached."),
     outcome: Optional[str] = Query(None, pattern=r"^[a-z_]{1,40}$", description="A closure outcome, or not_set."),
-    found_by: Optional[str] = Query(None, pattern=r"^[a-z_]{1,40}$", description="How it was found, or not_set."),
+    source: Optional[str] = Query(None, max_length=100, description="How the case was found (its source)."),
     root_cause: Optional[str] = Query(None, max_length=64, description="A root cause, or not_set."),
     avoidable: Optional[str] = Query(None, pattern=r"^(yes|no|unknown|not_set)$"),
     created_from: Optional[datetime] = Query(None, description="Created at or after this instant."),
@@ -143,7 +143,9 @@ async def read_cases(
         conds.append(cast(Case.tags, JSONB).contains([tag]))
     if outcome:
         conds.append(Case.outcome.is_(None) if outcome == "not_set" else Case.outcome == outcome)
-    for column, wanted in ((Case.found_by, found_by), (Case.root_cause, root_cause), (Case.avoidable, avoidable)):
+    if source:
+        conds.append(func.lower(Case.source) == source.lower())  # integrations write "SIEM", the form "siem"
+    for column, wanted in ((Case.root_cause, root_cause), (Case.avoidable, avoidable)):
         if wanted:
             conds.append(column.is_(None) if wanted == "not_set" else column == wanted)
     if created_from:
@@ -201,8 +203,7 @@ async def closure_options(
     tenant_id: int = Depends(deps.get_effective_tenant_id),
 ) -> Any:
     """The choices for a case's closure fields: fixed ones, and this organization's root-cause list."""
-    return {"found_by": list(FOUND_BY), "avoidable": list(AVOIDABLE),
-            "root_causes": await case_service.root_causes(db, tenant_id)}
+    return {"avoidable": list(AVOIDABLE), "root_causes": await case_service.root_causes(db, tenant_id)}
 
 
 @router.put("/closure-options")
@@ -220,7 +221,7 @@ async def update_closure_options(
                            tenant_id=tenant_id, user_id=current_user.id,
                            changes={"root_causes": {"from": before, "to": body.root_causes}})
     await db.commit()
-    return {"found_by": list(FOUND_BY), "avoidable": list(AVOIDABLE), "root_causes": body.root_causes}
+    return {"avoidable": list(AVOIDABLE), "root_causes": body.root_causes}
 
 
 @router.post("/", response_model=case_schema.Case)

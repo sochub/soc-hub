@@ -3,7 +3,7 @@ import type { CaseEditPayload } from '../../types';
 import Modal, { modalInput, modalLabel, btnPrimary, btnSecondary } from '../../components/layout/Modal';
 import { CASE_OUTCOMES } from './outcomes';
 import ClosureFields from './ClosureFields';
-import { closureOf, closurePayload, type Closure } from './closure';
+import { CASE_SOURCES, closureOf, closurePayload, type Closure } from './closure';
 
 interface EditCaseModalProps {
     show: boolean;
@@ -18,7 +18,7 @@ interface EditCaseModalProps {
         tags: string[];
         outcome?: string | null;
         closing_note?: string | null;
-        found_by?: string | null; root_cause?: string | null; root_cause_detail?: string | null;
+        root_cause?: string | null; root_cause_detail?: string | null;
         avoidable?: string | null; prevention?: string | null;
     };
     onSubmit: (data: CaseEditPayload) => void;
@@ -134,18 +134,15 @@ export default function EditCaseModal({ show, onClose, caseData, onSubmit, isSub
                         </select>
                     </div>
                     <div>
-                        <label htmlFor="edit-case-source" className={modalLabel}>Source</label>
+                        <label htmlFor="edit-case-source" className={modalLabel}>Source (how it was found)</label>
                         <select
                             id="edit-case-source"
                             value={formData.source}
                             onChange={(e) => setFormData({ ...formData, source: e.target.value })}
                             className={modalInput}
                         >
-                            <option value="user-reported">User reported</option>
-                            <option value="siem">SIEM</option>
-                            <option value="email">Email</option>
-                            <option value="phone">Phone</option>
-                            <option value="other">Other</option>
+                            {[...CASE_SOURCES, ...(CASE_SOURCES.some(([v]) => v === formData.source) ? [] : [[formData.source, formData.source]])]
+                                .map(([v, label]) => <option key={v} value={v}>{label}</option>)}
                         </select>
                     </div>
                 </div>
