@@ -15,6 +15,7 @@ class CaseAsset(Base):
     name = Column(String, nullable=False)
     asset_type = Column(String, nullable=False, default="host", server_default="host")
     ip = Column(String)
+    os = Column(String(16), nullable=True)  # windows | macos | linux, learned from an endpoint tool
     domain = Column(String)
     description = Column(Text)
     compromise_status = Column(String, nullable=False, default="unknown", server_default="unknown")
