@@ -8,9 +8,9 @@ import type { CopilotAction, ActionResult } from '../../types';
 import { Button, Input, Select, Textarea, TONE_TEXT } from '../../components/ui';
 import { CASE_OUTCOMES } from '../cases/outcomes';
 
-const WRITE_ACTIONS = new Set(['create_case', 'add_artifact', 'add_timeline_note', 'update_case']);
+const WRITE_ACTIONS = new Set(['create_case', 'add_artifact', 'add_timeline_note', 'update_case', 'apply_playbook', 'complete_task']);
 /** Writes that land on one case: the card names that case before Confirm. */
-const CASE_ACTIONS = new Set(['add_artifact', 'add_timeline_note', 'update_case']);
+const CASE_ACTIONS = new Set(['add_artifact', 'add_timeline_note', 'update_case', 'apply_playbook', 'complete_task']);
 
 const ACTION_LABEL: Record<string, string> = {
     create_case: 'Create case',
@@ -18,6 +18,8 @@ const ACTION_LABEL: Record<string, string> = {
     add_timeline_note: 'Add note',
     update_case: 'Update case',
     find_related: 'Find related cases',
+    apply_playbook: 'Apply playbook',
+    complete_task: 'Complete task',
 };
 
 /** Exact payload preview so the user sees what will be written before confirming. */
@@ -60,6 +62,13 @@ function ParamPreview({ action }: { action: CopilotAction }) {
             if (tags.length) changes.push(`add tags: ${tags.join(', ')}`);
             return <p className="my-1.5 text-xs text-fg-2">{changes.join(' · ') || null}</p>;
         }
+        case 'complete_task':
+            // The task is named in the summary; this is what will be recorded on it as the result.
+            return p.evidence ? (
+                <blockquote className="border-l-2 border-accent/50 pl-2 my-1.5 text-fg-2 text-xs whitespace-pre-wrap">
+                    Evidence: {String(p.evidence)}
+                </blockquote>
+            ) : null;
         default:
             return null;
     }
@@ -71,6 +80,7 @@ const EDITABLE: Record<string, string[]> = {
     add_artifact: ['value', 'artifact_type', 'description'],
     create_case: ['title', 'severity', 'description'],
     update_case: ['tags'],
+    complete_task: ['evidence'],
 };
 const CHOICES: Record<string, string[]> = {
     artifact_type: ['ip', 'domain', 'url', 'file_hash', 'email', 'hostname', 'username', 'other'],
@@ -113,7 +123,7 @@ function EditFields({ draft, onChange }: { draft: Draft; onChange: (d: Draft) =>
                         </Select>
                     );
                 }
-                if (key === 'content' || key === 'description') {
+                if (key === 'content' || key === 'description' || key === 'evidence') {
                     return <Textarea key={key} rows={key === 'content' ? 3 : 2} placeholder={key} className="text-xs" {...common} />;
                 }
                 return <Input key={key} inputSize="sm" placeholder={key === 'tags' ? 'tags, comma-separated' : key} {...common} />;

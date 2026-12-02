@@ -8,7 +8,7 @@ each label against what the context really held: a real one becomes a link to th
 import re
 from typing import Any, Dict, List, Tuple
 
-_LABEL = re.compile(r"\[(?:(E|A)(\d+)|(D))\]")
+_LABEL = re.compile(r"\[(?:(E|A|T)(\d+)|(D))\]")
 _FENCE_ID = re.compile(r"\s*\[[0-9a-f]{16}\]")  # the data fence's tag, mistaken for a label
 UNSOURCED = "[unsourced]"
 # ponytail: a "claim" is a sentence or bullet of at least 30 characters that carries a digit or a quoted value.
@@ -42,6 +42,8 @@ def known_labels(context: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     for kind, key in (("E", "timeline_events"), ("A", "artifacts")):
         for i, item in enumerate(context.get(key) or []):
             out[label(kind, item, i)] = item
+    for task in context.get("tasks") or []:  # playbook tasks: [T12] is shown as the task's title, linked
+        out[f"T{task['id']}"] = task
     return out
 
 
@@ -62,6 +64,8 @@ def link_sources(text: str, context: Dict[str, Any]) -> Tuple[str, Dict[str, int
             return "[description]"
         if key[0] == "A":
             return "[artifact]"
+        if key[0] == "T":
+            return f"[{known[key]['title']}](/cases/{case_id}#task-{known[key]['id']})"
         entry_id = known[key].get("id")
         return f"[[{key}]](/cases/{case_id}#event-{entry_id})" if case_id and entry_id else f"[{key}]"
     return _LABEL.sub(swap, _FENCE_ID.sub("", text or "")), stats

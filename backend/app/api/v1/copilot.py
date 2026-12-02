@@ -24,6 +24,7 @@ from app.services.artifact_types import not_private
 from app.models.case import CASE_OUTCOMES, Case, CaseStatus, CaseSeverity, TimelineEvent
 from app.models.artifact import Artifact, ArtifactType
 from app.models.case_artifact import CaseArtifact
+from app.models.case_task import CaseTask
 from app.models.ioc import IOC
 from app.models.user import User
 from app.models.copilot_session import CopilotSession, CopilotMessage
@@ -32,7 +33,7 @@ from app.schemas.copilot_action import (
     ActionDismissRequest, ActionExecuteRequest, ActionProposal, ActionResult, RelatedCase, WRITE_ACTIONS,
     ACTION_TYPES, live_state,
 )
-from app.services import precedents, sources
+from app.services import playbook_context, precedents, sources
 from app.utils.audit import create_audit_log
 from app.utils.copilot_heuristics import (
     detect_indicators, extract_note_text, is_note_request, is_declarative_finding,
@@ -55,7 +56,7 @@ _ACTION_KEYWORDS = re.compile(
     re.IGNORECASE,
 )
 # Actions that write to (or read from) one case, so their proposal carries the target case.
-_CASE_ACTIONS = {"add_artifact", "add_timeline_note", "update_case", "apply_playbook", "find_related"}
+_CASE_ACTIONS = {"add_artifact", "add_timeline_note", "update_case", "apply_playbook", "find_related", "complete_task"}
 # "case #12", "case 12" or "#12" in the analyst's message; not the "10" of "case 10.0.0.1".
 _CASE_REF = re.compile(r"(?:\bcase\s*#?\s*|#)(\d{1,9})(?![.\d])", re.IGNORECASE)
 _SESSION_LOCK_NS = 0x436F5069  # advisory-lock namespace for copilot session get-or-create
@@ -63,6 +64,11 @@ _SESSION_LOCK_NS = 0x436F5069  # advisory-lock namespace for copilot session get
 
 def _looks_actionable(message: str) -> bool:
     return bool(_ACTION_KEYWORDS.search(message or ""))
+
+
+def _is_plain_question(message: str) -> bool:
+    """Ends with a question mark and asks for nothing to be done ("what should I do next?")."""
+    return (message or "").rstrip().endswith("?") and not _looks_actionable(message) and not is_affirmation(message)
 
 
 async def _case_indicator_values(db: AsyncSession, case_id: int, tenant_id: int) -> set:
@@ -244,6 +250,7 @@ async def _build_full_case_context(
         context["artifacts"] = iocs
 
     context["similar_closed_cases"] = await precedents.similar_closed_cases(db, tenant_id, case_id)
+    context.update(await playbook_context.load(db, tenant_id, case))
     return context
 
 
@@ -306,6 +313,13 @@ async def _create_session_with_briefing(
                 params={"status": "closed", "outcome": "false_positive",
                         "closing_note": f"Expected activity per the organization profile: {line}"},
             ).model_dump(exclude_none=True, exclude={"case_title", "case_missing", "edited"})
+        # The playbook line is written by code: real task titles and links whatever the model said.
+        line = playbook_context.next_line(context)
+        if line and "#task-" not in welcome_text:
+            welcome_text = f"{welcome_text}\n\n{line}"
+        if action is None and context.get("suggested_playbook") and not context.get("tasks"):
+            action = ActionProposal(case_id=case_id, **playbook_context.apply_action(context["suggested_playbook"])
+                                    ).model_dump(exclude_none=True, exclude={"case_title", "case_missing", "edited"})
     else:
         welcome_text = "Investigation session started. Ask me anything about this case."
 
@@ -534,8 +548,18 @@ async def resolve_action(service: AIService, *, general: bool, message: str, his
         action = {"type": "find_related", "params": {"value": value} if value else {},
                   "summary": f"Find other cases with {value}" if value
                   else "Correlate this case's indicators with other cases"}
+    elif not general and playbook_context.action_from_words(message, context or {}):
+        # The task comes from the analyst's words; the evidence, if the model named the same task, from its reply.
+        action = playbook_context.action_from_words(message, context or {})
+        said = playbook_context.check_action(extract_action(response_text), context or {})
+        if said and said["type"] == action["type"] and said["params"].get("task_id") == action["params"].get("task_id"):
+            action = said
     else:
         action = extract_action(response_text)
+        if action and _is_plain_question(message):
+            # A question is answered, not acted on: a write the model volunteered (often from text planted in
+            # the case) proposes nothing. The answer can still offer it in words.
+            action = None
         if not action and _looks_actionable(message):
             # Second pass: the local model often forgets the fenced block. It gets the turns just before
             # this message too, so "yes, add it" has something to refer to.
@@ -571,6 +595,9 @@ async def resolve_action(service: AIService, *, general: bool, message: str, his
     action = ground_action(action, asked,
                            statuses=[x.value for x in CaseStatus], severities=[x.value for x in CaseSeverity],
                            message=message)
+
+    # A task or playbook the model named is checked against the case's own; an invented one proposes nothing.
+    action = playbook_context.check_action(action, {} if general else (context or {}))
 
     if action and action.get("type") == "create_case":
         # This message first, then the few user turns before it: the indicator just named is never the one
@@ -609,6 +636,10 @@ async def _close_turn(db: AsyncSession, tenant_id: int, turn: _Turn, service: AI
     if not general:
         # Each source label the model wrote is checked against the context; an invented one is marked, not shown.
         display_text, _ = sources.link_sources(display_text, turn.context or {})
+        if playbook_context.is_next_ask(message) and "#task-" not in display_text:
+            line = playbook_context.next_line(turn.context or {})
+            if line:
+                display_text = f"{display_text}\n\n{line}" if display_text and display_text != NO_REPLY else line
     # A small model often answers an "act on this" turn with nothing but the action (or nothing at all, and the
     # action came from the user's own words): the card is the reply, so don't call that "no response".
     if action and (not display_text or display_text == NO_REPLY):
@@ -873,6 +904,7 @@ _EDITABLE = {
     "create_case": {"title": _text(500), "severity": _one_of(CaseSeverity),
                     "description": _text(10_000, required=False)},
     "update_case": {"tags": _tag_list},
+    "complete_task": {"evidence": _text(2000, required=False)},
 }
 
 
@@ -1135,6 +1167,26 @@ async def _run_action(db: AsyncSession, req: ActionExecuteRequest, current_user:
         await case_service.apply_case_update(db, case=case, update_data=update_data, user_id=current_user.id)
         await db.commit()
         return ActionResult(ok=True, message=f"Updated case #{case.id} ({', '.join(changes)}).", case_id=case.id)
+
+    if req.type == "complete_task":
+        if not req.case_id:
+            raise HTTPException(status_code=400, detail="Open a case to complete a task.")
+        case = await _get_case_in_tenant(db, req.case_id, tenant_id)
+        try:
+            task_id = int(p.get("task_id"))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="A task is required.")
+        task = (await db.execute(select(CaseTask).where(
+            CaseTask.id == task_id, CaseTask.case_id == case.id, CaseTask.tenant_id == tenant_id))).scalars().first()
+        if not task:
+            raise HTTPException(status_code=404, detail="That task is no longer on the case.")
+        await task_service.update_case_task(db, case=case, task=task, data={"status": "done"}, user_id=current_user.id)
+        evidence = str(p.get("evidence") or "").strip()
+        if evidence:
+            # Shown on the task, like what a workflow step found.
+            task.result, task.result_status, task.result_at = evidence[:2000], "ok", datetime.now(timezone.utc)
+        await db.commit()
+        return ActionResult(ok=True, message=f"Completed the task “{task.title}” on case #{case.id}.", case_id=case.id)
 
     if req.type == "apply_playbook":
         if not req.case_id:

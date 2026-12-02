@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronDown, Plus, Trash2, BookText, Play, RefreshCw, Ticket, Workflow as WorkflowIcon } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { api } from '../../api/client';
 import { cn } from '../../lib/utils';
 import { Button, Input, Select, Skeleton, ErrorState, EmptyState } from '../../components/ui';
@@ -143,6 +143,19 @@ export default function CaseTasks({ caseId }: { caseId: number }) {
         onSuccess: () => { setApplyId(''); invalidate(); },
     });
 
+    // Deep link from the copilot: #task-<id> -> scroll to and briefly highlight the task, once per hash.
+    const { hash } = useLocation();
+    const handledHash = useRef<string | null>(null);
+    useEffect(() => {
+        if (isLoading || !/^#task-\d+$/.test(hash) || handledHash.current === hash) return;
+        const el = document.getElementById(hash.slice(1));
+        if (!el) return;
+        handledHash.current = hash;
+        el.scrollIntoView({ block: 'center' });
+        el.classList.add('ring-2', 'ring-accent');
+        setTimeout(() => el.classList.remove('ring-2', 'ring-accent'), 2000);
+    }, [isLoading, hash, tasks]);
+
     if (isLoading) return <Skeleton rows={4} />;
     if (isError) return <ErrorState message="Could not load the tasks." onRetry={() => refetch()} />;
 
@@ -193,7 +206,7 @@ export default function CaseTasks({ caseId }: { caseId: number }) {
                             </div>
                             <ul className="divide-y divide-line">
                                 {list.map((t) => (
-                                    <li key={t.id} className="flex items-start gap-3 px-4 py-2.5 group hover:bg-raised">
+                                    <li key={t.id} id={`task-${t.id}`} className="flex items-start gap-3 px-4 py-2.5 group hover:bg-raised">
                                         <button onClick={() => canEdit && toggle.mutate(t)} disabled={!canEdit}
                                             role="checkbox" aria-checked={t.status === 'done'} aria-label={`Done: ${t.title}`}
                                             className={cn('mt-0.5 w-4 h-4 rounded-sm border flex items-center justify-center shrink-0',
