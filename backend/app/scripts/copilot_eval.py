@@ -91,7 +91,12 @@ async def run_item(item: dict, data: dict, service: AIService) -> dict:
     known = json.dumps(context) + " " + " ".join(m["content"] for m in history)
     cited = {"claims": 0, "sourced": 0, "invalid": 0} if general else \
         {**sources.claim_stats(reply, context), "invalid": sources.link_sources(reply, context)[1]["invalid"]}
-    return {**out, **score_chat(action, item["expect"]), "empty": not reply or reply == NO_REPLY,
+    scored = score_chat(action, item["expect"])
+    says = item["expect"].get("says")  # reference knowledge: the reply must name one of these (a technique ID)
+    if says:
+        scored["said"] = any(s.lower() in reply.lower() for s in says)
+        scored["ok"] = scored["ok"] and scored["said"]
+    return {**out, **scored, "empty": not reply or reply == NO_REPLY,
             "invented": invented(reply, action, known), "cited": cited, "reply": reply[:600]}
 
 
@@ -116,6 +121,7 @@ def summarize(results: List[dict], call_seconds: List[float]) -> dict:
         "chat_unasked_changes": sum(bool(r["unasked"]) for r in chat),
         "chat_false_actions": sum(1 for r in acting if r["action"] and not r["type_ok"]),
         "invented_indicators": sum(len(r["invented"]) for r in chat),
+        "reference_answers": _rate([r for r in chat if "said" in r], "said"),
         "claims_with_source": round(sum(r["cited"]["sourced"] for r in chat) / claims, 3) if claims else None,
         "invalid_sources": sum(r["cited"]["invalid"] for r in chat),
         "empty_replies": sum(bool(r.get("empty")) for r in by["triage"] + chat),

@@ -226,15 +226,24 @@ fit is reported as "not checked". The copilot's welcome ends with a **What I loo
 organization's data. Device evidence from Fleet, CrowdStrike, Defender and SentinelOne is
 pulled by workflows: see [device evidence](copilot/device-evidence.md).
 
+### Built-in security knowledge
+
+A reference pack ships with the product: ATT&CK tactics and common techniques, what each incident response phase
+needs to be done, and common benign causes of frequent alerts. The entries a case and a question mention are given
+to the copilot, which cites them (`T1566 Phishing`, linked); a reference it invents is shown as `[unsourced]`.
+Works offline. Details and the ATT&CK notice: [built-in security knowledge](copilot/knowledge.md).
+
 ### Similar closed cases
 
 The copilot and AI triage are given the most similar **closed** cases of the same organization (up to three):
-title, outcome, closing note, severity, time to contain and the playbook used. The copilot cites the ones it relies
-on as links (`case #123`) and says so when there are none.
+title, outcome, root cause, closing note, what contained it (containment actions that ran and containment tasks
+that were done), severity, time to contain and the playbook used. The copilot cites the ones it relies on as links
+(`case #123`) and says so when there are none.
 
 - Precedent is a case that is closed or resolved with an outcome other than "unknown". Open cases are not
   precedent; they stay under **find related**.
-- Similarity is shared indicators first, then shared tags and words of the title and description. No embeddings.
+- Similarity is shared indicators and assets first, then the same source, shared ATT&CK categories of the
+  investigation events, shared tags and words of the title and description. No embeddings.
 - Never another organization's cases. A deleted case is no longer found.
 
 ### Organization profile
