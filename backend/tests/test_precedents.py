@@ -3,13 +3,16 @@ import asyncio
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 
 import app.db.base  # noqa: F401  (register all models)
 from app.db.session import AsyncSessionLocal, engine
 from app.models.artifact import Artifact, ArtifactType
 from app.models.case import Case, CaseStatus
 from app.models.case_artifact import CaseArtifact
+from app.models.case_asset import CaseAsset
+from app.models.case_task import CaseTask
+from app.models.containment import ContainmentAction
 from app.models.tenant import Tenant
 from app.services.precedents import format_precedents, similar_closed_cases
 
@@ -50,6 +53,22 @@ async def _scenario():
 
             found = await similar_closed_cases(db, mine, current)
             assert [p["case_id"] for p in found] == [same_words, same_ip], found  # by score, then newest
+            # A shared asset counts like a shared indicator; root cause and what contained it are in the digest
+            db.add_all([CaseAsset(case_id=cid, tenant_id=mine, name="FIN-LAPTOP-7") for cid in (current, unrelated)])
+            db.add(CaseTask(case_id=unrelated, tenant_id=mine, phase="containment", title="Isolate the laptop", status="done"))
+            db.add(ContainmentAction(tenant_id=mine, case_id=unrelated, action="Contain host", target_kind="host",
+                                     target="FIN-LAPTOP-7", status="active"))
+            await db.execute(update(Case).where(Case.id == unrelated).values(root_cause="phishing", root_cause_detail="invoice lure"))
+            await db.commit()
+            by_asset = {p["case_id"]: p for p in await similar_closed_cases(db, mine, current, limit=5)}[unrelated]
+            assert by_asset["shared_indicators"] == ["fin-laptop-7"] and by_asset["root_cause"] == "phishing (invoice lure)"
+            assert by_asset["contained_by"] == ["Contain host on FIN-LAPTOP-7", "Isolate the laptop"]
+            assert "root cause: phishing (invoice lure)" in format_precedents([by_asset])
+            assert "What contained it then: Contain host on FIN-LAPTOP-7; Isolate the laptop" in format_precedents([by_asset])
+            await db.execute(delete(CaseAsset).where(CaseAsset.case_id.in_((current, unrelated))))
+            await db.execute(delete(ContainmentAction).where(ContainmentAction.case_id == unrelated))
+            await db.execute(delete(CaseTask).where(CaseTask.case_id == unrelated))
+            await db.commit()
             by_id = {p["case_id"]: p for p in found}
             assert by_id[same_ip]["shared_indicators"] == ["10.20.0.15"] and by_id[same_ip]["time_to_contain"] == "45 min"
             for excluded in (still_open, no_outcome, unrelated, foreign):
