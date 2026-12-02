@@ -19,8 +19,8 @@ export default function RootCausesSection() {
     const detail = (save.error as { response?: { data?: { detail?: unknown } } } | null)?.response?.data?.detail;
     return (
         <section className="rounded-md border border-line bg-surface p-5">
-            <h2 className="text-base font-semibold text-fg">Root causes</h2>
-            <p className="mt-1 text-sm text-fg-2">The list offered when a case is resolved or closed, one per line. Cases keep the root cause they already have.</p>
+            <h2 className="text-base font-semibold text-fg">Closure details</h2>
+            <p className="mt-1 text-sm text-fg-2">The root causes offered when a case is resolved or closed, one per line. Cases keep the root cause they already have.</p>
             <label htmlFor="root-causes" className="sr-only">Root causes, one per line</label>
             <textarea id="root-causes" rows={8} value={value} onChange={(e) => setText(e.target.value)}
                 className="mt-3 w-full max-w-md px-2 py-1.5 text-sm border border-line-strong bg-panel focus:outline-hidden focus:border-accent" />

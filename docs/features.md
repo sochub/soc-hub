@@ -13,7 +13,7 @@ close.
 - **How it was found**: alert, user report, threat hunt, third party, security brief or other. A case promoted
   from an alert starts as "alert"; one opened from a security brief starts as "security brief".
 - **Root cause**: picked from the organization's list, with free-text details. Admins edit the list under
-  Settings → Root causes; a case keeps the root cause it already has when the list changes.
+  Settings → Closure details; a case keeps the root cause it already has when the list changes.
 - **Avoidable**: yes, no or unknown, with what would have prevented it.
 
 Where they appear: the close dialogs (case page and board), Edit case, the case page of a resolved or closed case,
