@@ -13,7 +13,7 @@ import { Button, EmptyState, ErrorState, Input, PageHeader, Pager, Select, Sever
 import { getPage, OPEN_CASE_STATUSES, showingText } from '../../api/paging';
 import { CASE_STATUSES } from './statuses';
 import { outcomeLabel } from './outcomes';
-import { CASE_SOURCES, closureLabel, useClosureOptions } from './closure';
+import { CASE_SOURCES, closureLabel, sourceLabel, useClosureOptions } from './closure';
 
 interface Case {
     id: number;
@@ -175,7 +175,7 @@ export default function CasesList() {
         ['owner', ownerFilter && (ownerFilter === 'none' ? 'Unassigned' : `Owner: ${ownerName(ownerFilter)}`)],
         ['age', ageFilter && `Open for ${ageFilter}`],
         ['outcome', outcomeFilter && `Outcome: ${outcomeFilter === 'not_set' ? 'Not set' : outcomeLabel(outcomeFilter)}`],
-        ...CLOSURE_FILTERS.map((k) => [k, closureFilters[k] && `${closureLabel(k)}: ${closureFilters[k] === 'not_set' ? 'Not set' : closureLabel(closureFilters[k]!)}`] as const),
+        ...CLOSURE_FILTERS.map((k) => [k, closureFilters[k] && `${closureLabel(k)}: ${closureFilters[k] === 'not_set' ? 'Not set' : k === 'source' ? sourceLabel(closureFilters[k]!) : closureLabel(closureFilters[k]!)}`] as const),
         ['from', (fromFilter || toFilter) && `Created ${fromFilter ?? '…'} – ${toFilter ?? '…'}`],
     ] as const).filter((c): c is readonly [typeof c[0], string] => !!c[1]);
 
@@ -234,7 +234,7 @@ export default function CasesList() {
                     <option value="">Any closure details</option>
                     {([['source', 'Source', CASE_SOURCES.map(([v]) => v)], ['root_cause', 'Root cause', closureOptions?.root_causes], ['avoidable', 'Avoidable', closureOptions?.avoidable]] as const).map(([k, label, options]) => (
                         <optgroup key={k} label={label}>
-                            {[...(options ?? []), ...(k === 'source' ? [] : ['not_set'])].map((o) => <option key={o} value={`${k}:${o}`}>{label}: {o === 'not_set' ? 'not set' : closureLabel(o).toLowerCase()}</option>)}
+                            {[...(options ?? []), ...(k === 'source' ? [] : ['not_set'])].map((o) => <option key={o} value={`${k}:${o}`}>{label}: {o === 'not_set' ? 'not set' : k === 'source' ? sourceLabel(o) : closureLabel(o).toLowerCase()}</option>)}
                         </optgroup>
                     ))}
                 </Select>

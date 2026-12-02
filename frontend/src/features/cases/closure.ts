@@ -20,6 +20,9 @@ export const CASE_SOURCES: [string, string][] = [
     ['threat-hunt', 'Threat hunt'], ['third-party', 'Third party'], ['other', 'Other'],
 ];
 
+/** "threat-hunt" -> "Threat hunt"; a source an integration wrote ("EDR") is shown as it is. */
+export const sourceLabel = (v: string) => CASE_SOURCES.find(([value]) => value === v.toLowerCase())?.[1] ?? v;
+
 export function useClosureOptions(enabled = true) {
     return useQuery({
         queryKey: ['closure-options'], enabled, staleTime: 5 * 60 * 1000,
