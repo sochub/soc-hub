@@ -33,7 +33,7 @@ from app.schemas.copilot_action import (
     ActionDismissRequest, ActionExecuteRequest, ActionProposal, ActionResult, RelatedCase, WRITE_ACTIONS,
     ACTION_TYPES, live_state,
 )
-from app.services import knowledge, playbook_context, precedents, sources
+from app.services import gather, knowledge, playbook_context, precedents, sources
 from app.utils.audit import create_audit_log
 from app.utils.copilot_heuristics import (
     detect_indicators, extract_note_text, is_note_request, is_declarative_finding,
@@ -185,7 +185,7 @@ class AnalysisRequest(BaseModel):
 
 
 async def _build_full_case_context(
-    db: AsyncSession, case_id: int, tenant_id: int
+    db: AsyncSession, case_id: int, tenant_id: int, queue_enrichment: bool = False
 ) -> Dict[str, Any] | None:
     """Load case with all related data (timeline, artifacts) scoped to tenant."""
     result = await db.execute(select(Case).where(Case.id == case_id, Case.tenant_id == tenant_id))
@@ -251,6 +251,8 @@ async def _build_full_case_context(
 
     context["similar_closed_cases"] = await precedents.similar_closed_cases(db, tenant_id, case_id)
     context.update(await playbook_context.load(db, tenant_id, case))
+    # Evidence the product already holds, collected by code before the model answers (see services/gather.py).
+    context["gathered"] = await gather.gather(db, tenant_id, case_id, queue_enrichment=queue_enrichment)
     context["kev"] = await knowledge.kev_entries(db, f"{case.title} {case.description} {' '.join(a.value for a in artifacts)}")
     return context
 
@@ -295,7 +297,8 @@ async def _create_session_with_briefing(
 ) -> CopilotSession:
     """Create a new copilot session with an AI-generated contextual briefing."""
     # Build case context and generate a contextual welcome
-    context = await _build_full_case_context(db, case_id, tenant_id)
+    # A new session is when lookups are started; later turns only read what is stored by then.
+    context = await _build_full_case_context(db, case_id, tenant_id, queue_enrichment=True)
     action = None
 
     if context:
@@ -319,6 +322,9 @@ async def _create_session_with_briefing(
         line = playbook_context.next_line(context)
         if line and "#task-" not in welcome_text:
             welcome_text = f"{welcome_text}\n\n{line}"
+        looked = gather.looked_at(context.get("gathered"))
+        if looked:
+            welcome_text = f"{welcome_text}\n\n{looked}"
         if action is None and context.get("suggested_playbook") and not context.get("tasks"):
             action = ActionProposal(case_id=case_id, **playbook_context.apply_action(context["suggested_playbook"])
                                     ).model_dump(exclude_none=True, exclude={"case_title", "case_missing", "edited"})

@@ -14,7 +14,7 @@ from app.models.artifact import Artifact
 from app.models.ioc import IOC
 from app.models.playbook import PlaybookTemplate
 from app.models.case_triage import CaseTriageResult
-from app.services import checklists, precedents
+from app.services import checklists, gather, precedents
 from app.services.ai_service import AIService
 from app.services.artifact_types import not_private
 from app.utils.tenant_state import tenant_deactivated
@@ -135,6 +135,7 @@ async def _run_with_session(triage_id: int) -> None:
                 "tags": case.tags or [],
                 "indicator_values": indicator_values,
                 "similar_closed_cases": await precedents.similar_closed_cases(db, triage.tenant_id, case.id),
+                "gathered": await gather.gather(db, triage.tenant_id, case.id),
                 "checklist": checklists.digest(triage.checklist) if triage.checklist else None,
             })
             if generated is None:
