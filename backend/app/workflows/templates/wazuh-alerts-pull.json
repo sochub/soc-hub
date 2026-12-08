@@ -1,0 +1,199 @@
+{
+  "key": "wazuh-alerts-pull",
+  "name": "Wazuh: pull alerts",
+  "vendor": "Wazuh",
+  "kind": "ingest",
+  "description": "Every 5 minutes, reads the Wazuh alerts at or above a rule level from the indexer and creates one pending alert per Wazuh alert. Read-only.",
+  "trigger_type": "schedule",
+  "trigger_filter": "*/5 * * * *",
+  "params": [
+    {
+      "key": "WAZUH_INDEXER_HOST",
+      "label": "Wazuh indexer host",
+      "placeholder": "wazuh-indexer.example.com",
+      "help": "The Wazuh indexer (not the manager or the dashboard). Host only, no https:// and no port."
+    },
+    {
+      "key": "WAZUH_INDEXER_PORT",
+      "label": "Indexer port",
+      "placeholder": "9200",
+      "help": "9200 unless you changed it."
+    },
+    {
+      "key": "WAZUH_INDEXER_USER",
+      "label": "Indexer user",
+      "placeholder": "soc-hub-read",
+      "help": "An indexer user that can only read. Its password goes in the secret WAZUH_INDEXER_PASSWORD."
+    },
+    {
+      "key": "WAZUH_MIN_LEVEL",
+      "label": "Lowest rule level to pull",
+      "placeholder": "10",
+      "help": "Wazuh rule levels run 0 to 15. 10 or 12 keeps the noise out; 7 pulls a lot."
+    }
+  ],
+  "secrets": [
+    {
+      "name": "WAZUH_INDEXER_PASSWORD",
+      "description": "Password of the read-only Wazuh indexer user.",
+      "hosts": [
+        "%%WAZUH_INDEXER_HOST%%"
+      ]
+    },
+    {
+      "name": "WAZUH_ROOT_CA",
+      "description": "The indexer's root certificate (PEM, root-ca.pem), so its self-signed certificate is trusted. Not confidential; it is kept with the secrets so the steps can read it.",
+      "hosts": [
+        "%%WAZUH_INDEXER_HOST%%"
+      ]
+    }
+  ],
+  "setup": "## Wazuh side\nAn **indexer** user that can only read (Dashboard > Indexer management > Security: a role with `read` on `wazuh-alerts-*`, mapped to a new internal user). Put its password in the secret `WAZUH_INDEXER_PASSWORD` and the indexer's root certificate (`root-ca.pem`, the whole file) in `WAZUH_ROOT_CA`, both allowed for the indexer host.\n\nA Wazuh install signs its own certificates, so the HTTP steps carry `ca_cert`: that root is trusted for these requests only, and the certificate chain and host name are still checked. If your indexer has a publicly trusted certificate, delete the `ca_cert` line from each HTTP step and skip that secret.\n\n## Reaching it\nThe indexer is usually on a private network. Add its host to the organization's HTTP allowlist, and the server must run with `WORKFLOW_ALLOW_PRIVATE_ALLOWLIST=true` for an allowlisted private address to be reachable.\n\n## What it does\n`POST /wazuh-alerts-*/_search` for alerts with `timestamp` since the previous successful run and `rule.level` at or above the level you chose, oldest first. Each becomes an alert with source `wazuh`, external id = the Wazuh document id, title = `rule description (agent name)`, and severity from the rule level as the Wazuh dashboard groups it: 15 and up critical, 12 to 14 high, 7 to 11 medium, below that low. The whole Wazuh alert is kept as the payload. Re-reading an alert (overlapping windows) does not create a second one.\n\n## Limits\nponytail: one page of 500 per run. More than 500 matching alerts in 5 minutes are cut off (the newest are lost), so pick a level that stays under it; raise the level before raising the size. A non-200 answer creates nothing and fails the run with the HTTP status; the next run re-reads from the last successful run (at most 24 h back).\n\nVerified against Wazuh 4.14 (single-node Docker install).",
+  "graph": {
+    "nodes": [
+      {
+        "id": "start",
+        "type": "trigger",
+        "position": {
+          "x": 250,
+          "y": 40
+        },
+        "config": {}
+      },
+      {
+        "id": "pull",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 160
+        },
+        "config": {
+          "method": "POST",
+          "url": "https://%%WAZUH_INDEXER_HOST%%:%%WAZUH_INDEXER_PORT%%/wazuh-alerts-*/_search",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "auth": {
+            "type": "basic",
+            "username": "%%WAZUH_INDEXER_USER%%",
+            "password": "{{ secrets.WAZUH_INDEXER_PASSWORD }}"
+          },
+          "ca_cert": "{{ secrets.WAZUH_ROOT_CA }}",
+          "on_rate_limit": "retry",
+          "body": {
+            "size": 500,
+            "sort": [
+              {
+                "timestamp": {
+                  "order": "asc"
+                }
+              }
+            ],
+            "query": {
+              "bool": {
+                "filter": [
+                  {
+                    "range": {
+                      "timestamp": {
+                        "gte": "{{ trigger.since }}"
+                      }
+                    }
+                  },
+                  {
+                    "range": {
+                      "rule.level": {
+                        "gte": "%%WAZUH_MIN_LEVEL%%"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "retries": 2
+      },
+      {
+        "id": "ok",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 280
+        },
+        "config": {
+          "expression": "steps.pull.output.status == 200 and steps.pull.output.body is mapping and steps.pull.output.body.get('hits') is mapping"
+        }
+      },
+      {
+        "id": "each",
+        "type": "for_each",
+        "position": {
+          "x": 140,
+          "y": 400
+        },
+        "size": {
+          "width": 420,
+          "height": 200
+        },
+        "config": {
+          "items": "steps.pull.output.body.hits.hits",
+          "concurrency": 5,
+          "max_items": 500
+        }
+      },
+      {
+        "id": "create",
+        "type": "alert_create",
+        "position": {
+          "x": 110,
+          "y": 80
+        },
+        "parent_id": "each",
+        "config": {
+          "source": "wazuh",
+          "external_id": "{{ loop.item._id }}",
+          "title": "{{ (loop.item._source.get('rule') or {}).get('description') or 'Wazuh alert' }} ({{ (loop.item._source.get('agent') or {}).get('name') or 'unknown agent' }})",
+          "severity": "{{ 'critical' if ((loop.item._source.get('rule') or {}).get('level') or 0) | int >= 15 else ('high' if ((loop.item._source.get('rule') or {}).get('level') or 0) | int >= 12 else ('medium' if ((loop.item._source.get('rule') or {}).get('level') or 0) | int >= 7 else 'low')) }}",
+          "payload": "loop.item._source"
+        }
+      },
+      {
+        "id": "failed",
+        "type": "fail",
+        "position": {
+          "x": 560,
+          "y": 400
+        },
+        "config": {
+          "message": "Wazuh pull failed: HTTP {{ steps.pull.output.status }}"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e_start_pull",
+        "source": "start",
+        "target": "pull",
+        "source_handle": null
+      },
+      {
+        "id": "e_pull_ok",
+        "source": "pull",
+        "target": "ok",
+        "source_handle": null
+      },
+      {
+        "id": "e_ok_each",
+        "source": "ok",
+        "target": "each",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_ok_failed",
+        "source": "ok",
+        "target": "failed",
+        "source_handle": "false"
+      }
+    ]
+  }
+}

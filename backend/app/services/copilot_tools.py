@@ -40,13 +40,7 @@ _ID = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 _TEXT = re.compile(r"^[\w.@:+\-/ ]{1,200}$")
 
 
-def _trust(pem: str) -> ssl.SSLContext:
-    """A context that trusts the public authorities plus the admin's own root. The chain and the host name are
-    still verified. Strict RFC 5280 checking (Python 3.13's default) is off for it: the root that Wazuh's own
-    certificate tool generates has no key usage extension, and strict mode rejects every such install."""
-    ctx = ssl.create_default_context(cadata=pem)
-    ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
-    return ctx
+_trust = wfhttp.trust_ca
 
 
 class ToolError(Exception):

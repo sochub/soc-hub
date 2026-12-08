@@ -4,8 +4,8 @@ When a case names a host, the product can ask the organization's endpoint tools 
 the answer on the case. The pulls are **workflows**: they are installed, edited, enabled and watched in Workflows
 like every other automation, and use the same secrets, address guard, retries and run history.
 
-Four templates ship with the product (Workflows → Templates): **Fleet** (osquery), **CrowdStrike Falcon**,
-**Microsoft Defender for Endpoint** and **SentinelOne**. An organization can also write its own: any enabled manual
+Five templates ship with the product (Workflows → Templates): **Fleet** (osquery), **CrowdStrike Falcon**,
+**Microsoft Defender for Endpoint**, **SentinelOne** and **Wazuh**. An organization can also write its own: any enabled manual
 workflow with a **Save device evidence** step is a device evidence workflow.
 
 > **Not verified against live tenants.** The templates follow each vendor's published API and are tested by
@@ -28,6 +28,8 @@ workflow with a **Save device evidence** step is a device evidence workflow.
    - **CrowdStrike**: the device record and the detections on it, with process, parent and network details.
    - **Defender**: the machine record, logged-on users, alerts, installed software, known vulnerabilities.
    - **SentinelOne**: the agent record, threats and installed applications.
+   - **Wazuh**: the agent, its open vulnerabilities (highest score first), network ports, running processes and
+     local users, as the agent's inventory last reported them (read from the indexer, not from the agent).
    No remote shell, no live-response session, no containment.
 4. **Save**: the *Save device evidence* step stores the result for that asset: which tool, when, what was asked,
    what came back, and which run did it. The asset records the device's operating system. It is shown on the asset
@@ -57,6 +59,7 @@ Runs are ordinary workflow runs: they are in the workflow's run history with eve
    | CrowdStrike Falcon | `FALCON_CLIENT_ID`, `FALCON_CLIENT_SECRET` | API client scopes Hosts: Read and Alerts: Read |
    | Microsoft Defender for Endpoint | `DEFENDER_CLIENT_ID`, `DEFENDER_CLIENT_SECRET` | Application permissions Machine.Read.All, Alert.Read.All, User.Read.All, Software.Read.All, Vulnerability.Read.All |
    | SentinelOne | `S1_API_TOKEN` | A service user with the Viewer role |
+   | Wazuh | `WAZUH_INDEXER_PASSWORD`, `WAZUH_ROOT_CA` | An indexer user with `read` on `wazuh-states-inventory-*` and `wazuh-states-vulnerabilities-*` ([guide](../workflows/integrations/wazuh.md)) |
 
    A credential shared with a containment workflow also holds write access. Use a separate read-only credential
    (under another secret name, edited into the workflow) when evidence gathering must be unable to change anything.
@@ -95,6 +98,9 @@ Stored text never includes a tool's own error message, and no credential reaches
 Device evidence needed them; every workflow can use them:
 
 - `timeout`: seconds to wait for an answer (15 by default, 60 at most).
+- `ca_cert`: a private root certificate (PEM text, or `{{ secrets.NAME }}` holding it) for a self-hosted tool that
+  signs its own certificate, such as a Wazuh indexer. It is trusted for that request only, on top of the public
+  roots; the certificate chain and host name are still checked. There is no option to skip the check.
 - `on_rate_limit: "retry"`: the 429 behaviour above. Without it a 429 is returned for the workflow to branch on.
 - `paginate`: follow the pages of a list. `{"mode": "page" | "offset" | "cursor" | "next_url", "items": path of the
   list, "param": query parameter, "next": path of the cursor or link, "total": path of the total, "page_size": n,

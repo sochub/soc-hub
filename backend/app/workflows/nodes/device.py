@@ -82,7 +82,7 @@ async def run_device_guard(nctx: NodeContext, config: dict) -> dict:
     """Place before a tool is asked about a host, and again on what its lookup returned.
 
     Config: tool; hostname (the name asked for, or a list of names); and optionally
-      candidates + name_key: the devices a lookup returned and the key holding each one's name. The step keeps
+      candidates + name_key: the devices a lookup returned and the key (or dotted path) holding each one's name. The step keeps
         the ones that are the asked-for host (all of them when the asset is an address) and returns them as
         `matches`, with `count` and, when there is exactly one, `device`. More than one is ambiguous: the
         workflow reports it and queries none.
@@ -99,8 +99,8 @@ async def run_device_guard(nctx: NodeContext, config: dict) -> dict:
         key = str(config.get("name_key") or "hostname")
         wanted = "" if asset.asset_type == "ip" else asset.name
         candidates = [c for c in config["candidates"] if isinstance(c, dict)] if isinstance(config["candidates"], list) else []
-        matches = [c for c in candidates if not wanted or _same_host(c.get(key), wanted)][:25]
-        names += [str(c.get(key)) for c in matches if c.get(key)]
+        matches = [c for c in candidates if not wanted or _same_host(_pick(c, key), wanted)][:25]
+        names += [str(_pick(c, key)) for c in matches if _pick(c, key)]
     if any(dc.never_query(cfg, n) for n in names):
         if not getattr(nctx.run, "is_dry_run", False):
             await _record_refusal(nctx, asset.id, tool)
