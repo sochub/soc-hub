@@ -40,6 +40,15 @@ _ID = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 _TEXT = re.compile(r"^[\w.@:+\-/ ]{1,200}$")
 
 
+def _trust(pem: str) -> ssl.SSLContext:
+    """A context that trusts the public authorities plus the admin's own root. The chain and the host name are
+    still verified. Strict RFC 5280 checking (Python 3.13's default) is off for it: the root that Wazuh's own
+    certificate tool generates has no key usage extension, and strict mode rejects every such install."""
+    ctx = ssl.create_default_context(cadata=pem)
+    ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    return ctx
+
+
 class ToolError(Exception):
     """A tool could not answer; the message is for the analyst (never a credential or a full URL)."""
 
@@ -122,7 +131,7 @@ def validate(body: Any, saved: Dict[str, dict]) -> Dict[str, dict]:
                     raise ValueError(f"{system['label']}: {label} must be a PEM certificate")
                 if value:
                     try:
-                        ssl.create_default_context(cadata=value)
+                        _trust(value)
                     except ssl.SSLError:
                         raise ValueError(f"{system['label']}: {label} could not be read as a certificate")
             elif len(value) > 2000:
@@ -167,7 +176,7 @@ class _Conn:
         try:
             pinned = await asyncio.to_thread(wfhttp.assert_url_allowed, url, self.allowlist)
             # A private certificate authority the admin pasted is trusted for this system only, on top of the public ones.
-            extra = {"verify": ssl.create_default_context(cadata=self.cfg["ca_cert"])} if self.cfg.get("ca_cert") else {}
+            extra = {"verify": _trust(self.cfg["ca_cert"])} if self.cfg.get("ca_cert") else {}
             try:
                 return await wfhttp._send(url, method, headers, body, pinned, True, timeout, **extra)
             except RetryableNodeError:
@@ -295,8 +304,9 @@ async def _wazuh(conn: _Conn, lucene: str, days: int, columns: Optional[List[str
     rows = [_flat(h.get("_source")) for h in hits if isinstance(h, dict)]
     if columns:  # the same columns in the same order on every row, without the ones no row has
         keep = [c for c in columns if any(r.get(c) not in (None, "") for r in rows)]
-        rows = [{c: r.get(c) for c in keep} for r in rows]
-    return rows
+        return [{c: r.get(c) for c in keep} for r in rows]
+    # a free search returns whole alerts: the fields an analyst reads first lead, the rest follow
+    return [{**{c: r[c] for c in WAZUH_COLUMNS if c in r}, **r} for r in rows]
 
 
 async def wazuh_signins(conn: _Conn, i: dict) -> list:

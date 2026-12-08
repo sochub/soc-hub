@@ -21,7 +21,7 @@ stored encrypted and never shown again.
 | Wazuh | Search alerts (a Lucene query the copilot writes) | asks first |
 | Databricks | SQL statement (the copilot writes it; tell it your tables in the settings) | asks first |
 
-Wazuh was tested against a local Wazuh 4.14 (indexer and manager in Docker). The others have not been run
+Wazuh was run against a local Wazuh 4.14 (indexer and manager in Docker, certificates from its own tool). The others have not been run
 against a live tenant: they are written from each vendor's published API
 (Splunk `POST /services/search/jobs` oneshot; Falcon `/humio/api/v1/repositories/<repo>/queryjobs`; Databricks
 `POST /api/2.0/sql/statements`).
