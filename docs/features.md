@@ -190,7 +190,7 @@ conversation. The general copilot (outside a case) is always private.
 ### Tools for outside systems
 
 The copilot can answer from a SIEM or data lake: "what are the last 10 days of sign-ins for this user?". An admin
-connects Splunk, CrowdStrike Next-Gen SIEM or Databricks in Settings > Copilot; the copilot then finds and
+connects Splunk, Wazuh, CrowdStrike Next-Gen SIEM or Databricks in Settings > Copilot; the copilot then finds and
 uses their tools in a case chat. A tool with plain inputs runs by itself, one that takes a query the copilot wrote
 waits for the analyst's Confirm. See [copilot tools](copilot/tools.md).
 

@@ -16,11 +16,21 @@ stored encrypted and never shown again.
 | Splunk | Search (an SPL search the copilot writes) | asks first |
 | CrowdStrike Next-Gen SIEM | Logons of a user (`UserLogon` events) | yes |
 | CrowdStrike Next-Gen SIEM | Search (a query the copilot writes) | asks first |
+| Wazuh | Sign-ins of a user (authentication alerts for that user) | yes |
+| Wazuh | Alerts on a host (by agent name and minimum rule level) | yes |
+| Wazuh | Search alerts (a Lucene query the copilot writes) | asks first |
 | Databricks | SQL statement (the copilot writes it; tell it your tables in the settings) | asks first |
 
-None of them has been run against a live tenant: they are written from each vendor's published API
+Wazuh was tested against a local Wazuh 4.14 (indexer and manager in Docker). The others have not been run
+against a live tenant: they are written from each vendor's published API
 (Splunk `POST /services/search/jobs` oneshot; Falcon `/humio/api/v1/repositories/<repo>/queryjobs`; Databricks
 `POST /api/2.0/sql/statements`).
+
+Wazuh connects to the **indexer** (port 9200, `wazuh-alerts-*`), not the manager API, with an indexer user that
+can only read that index. A Wazuh indexer usually has a certificate from its own authority: paste that root
+certificate (`root-ca.pem`) in the settings and the host name as the certificate names it. Verification is never
+turned off. An indexer on a private address also needs the host in the organization's outbound allowlist
+(Integrations), and the deployment to allow private allowlisted hosts (`WORKFLOW_ALLOW_PRIVATE_ALLOWLIST`).
 
 ## How the copilot uses them
 
@@ -45,8 +55,8 @@ The model fills the inputs, and text it read in the case may have been planted b
 - `number`: a whole number held within the tool's minimum and maximum.
 - `query`: free text. A tool with a query input **always** asks the analyst first.
 
-What keeps a confirmed query read-only is the credential: a Splunk role without delete or output commands, a
-Falcon client with the NGSIEM scope only, a Databricks principal with SELECT only.
+What keeps a confirmed query read-only is the credential: a Splunk role without delete or output commands, a Wazuh
+indexer user with a read-only role, a Falcon client with the NGSIEM scope only, a Databricks principal with SELECT only.
 
 Requests go through the same guarded sender as workflow HTTP steps (the organization's outbound address rules,
 no redirects, a size cap, and no credential or full URL in an error).

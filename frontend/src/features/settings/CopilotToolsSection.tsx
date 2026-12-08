@@ -52,9 +52,12 @@ export default function CopilotToolsSection() {
                             <p className="mt-1 text-xs text-fg-3">{s.help}</p>
                             <div className="mt-3 grid gap-3 sm:grid-cols-2">
                                 {s.fields.map((f) => (
-                                    <label key={f.key} className={`text-xs text-fg-2 ${f.kind === 'text' ? 'sm:col-span-2' : ''}`}>{f.label}
-                                        <input className={input} type={f.kind === 'port' ? 'number' : 'text'} spellCheck={false}
-                                            value={String(d[f.key] ?? f.value ?? '')} onChange={(e) => set(s.key, f.key, e.target.value)} />
+                                    <label key={f.key} className={`text-xs text-fg-2 ${f.kind === 'text' || f.kind === 'pem' ? 'sm:col-span-2' : ''}`}>{f.label}
+                                        {f.kind === 'pem' ? (
+                                            <textarea rows={3} spellCheck={false} className={`${input} h-auto py-1.5 font-mono`} placeholder="-----BEGIN CERTIFICATE-----"
+                                                value={String(d[f.key] ?? f.value ?? '')} onChange={(e) => set(s.key, f.key, e.target.value)} />
+                                        ) : <input className={input} type={f.kind === 'port' ? 'number' : 'text'} spellCheck={false}
+                                            value={String(d[f.key] ?? f.value ?? '')} onChange={(e) => set(s.key, f.key, e.target.value)} />}
                                         {f.help && <span className="mt-0.5 block text-fg-3">{f.help}</span>}
                                     </label>
                                 ))}

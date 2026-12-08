@@ -13,7 +13,9 @@ Inputs are the trust boundary (the model writes them, and case text it read may 
           input is proposed as a card and runs on Confirm.
 """
 import asyncio
+import base64
 import re
+import ssl
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -43,7 +45,7 @@ class ToolError(Exception):
 
 
 # ── the systems an organization can connect ──────────────────────────────────────────────────────────────────
-# fields: (key, label, kind, default, help). kind: host | id | port | text. secrets are write-only.
+# fields: (key, label, kind, default, help). kind: host | id | port | text | pem. secrets are write-only.
 SYSTEMS: Dict[str, Dict[str, Any]] = {
     "splunk": {
         "label": "Splunk",
@@ -61,6 +63,17 @@ SYSTEMS: Dict[str, Dict[str, Any]] = {
         "fields": [("host", "Falcon API host", "host", "", "api.crowdstrike.com (US-1), api.us-2.crowdstrike.com, api.eu-1.crowdstrike.com or api.laggar.gcw.crowdstrike.com"),
                    ("repository", "Repository or view", "id", "search-all", "search-all covers Falcon and third-party data")],
         "secrets": [("client_id", "API client ID"), ("client_secret", "API client secret")],
+    },
+    "wazuh": {
+        "label": "Wazuh",
+        "help": "The Wazuh indexer (where alerts are stored), not the manager API. Create an indexer user with a read-only "
+                "role on wazuh-alerts-* (Indexer management > Security). If the indexer uses your own certificate authority, "
+                "paste its root certificate: the connection is always verified.",
+        "fields": [("host", "Indexer host", "host", "", "The indexer's host name as its certificate names it, without https:// or the port"),
+                   ("port", "Indexer port", "port", 9200, ""),
+                   ("username", "Indexer user", "id", "", "A user that can only read wazuh-alerts-*"),
+                   ("ca_cert", "Root CA certificate (PEM, optional)", "pem", "", "Only when the indexer's certificate is not from a public authority: the contents of root-ca.pem")],
+        "secrets": [("password", "Password")],
     },
     "databricks": {
         "label": "Databricks",
@@ -104,7 +117,15 @@ def validate(body: Any, saved: Dict[str, dict]) -> Dict[str, dict]:
                 raise ValueError(f"{system['label']}: {label} is a host name only (no https://, no path)")
             if kind == "id" and value and not _ID.fullmatch(value):
                 raise ValueError(f"{system['label']}: {label} may hold letters, digits and . _ - only")
-            if len(value) > 2000:
+            if kind == "pem":
+                if value and ("-----BEGIN CERTIFICATE-----" not in value or len(value) > 20_000):
+                    raise ValueError(f"{system['label']}: {label} must be a PEM certificate")
+                if value:
+                    try:
+                        ssl.create_default_context(cadata=value)
+                    except ssl.SSLError:
+                        raise ValueError(f"{system['label']}: {label} could not be read as a certificate")
+            elif len(value) > 2000:
                 raise ValueError(f"{system['label']}: {label} is too long")
             cfg[name] = value or (default if kind == "id" else value)
         for name, label in system["secrets"]:
@@ -145,11 +166,13 @@ class _Conn:
         or URL in an error). A timeout or 5xx is tried once more."""
         try:
             pinned = await asyncio.to_thread(wfhttp.assert_url_allowed, url, self.allowlist)
+            # A private certificate authority the admin pasted is trusted for this system only, on top of the public ones.
+            extra = {"verify": ssl.create_default_context(cadata=self.cfg["ca_cert"])} if self.cfg.get("ca_cert") else {}
             try:
-                return await wfhttp._send(url, method, headers, body, pinned, True, timeout)
+                return await wfhttp._send(url, method, headers, body, pinned, True, timeout, **extra)
             except RetryableNodeError:
                 await asyncio.sleep(1)
-                return await wfhttp._send(url, method, headers, body, pinned, True, timeout)
+                return await wfhttp._send(url, method, headers, body, pinned, True, timeout, **extra)
         except (SSRFError, NodeError) as e:
             raise ToolError(str(e)[:200])
 
@@ -241,6 +264,58 @@ async def databricks_sql(conn: _Conn, i: dict) -> list:
     return [dict(zip(columns, row)) if columns and isinstance(row, list) else row for row in (body.get("result") or {}).get("data_array") or []]
 
 
+def _flat(obj: Any, prefix: str = "") -> dict:
+    """A nested document as one row: {"rule": {"id": 1}} -> {"rule.id": 1}; lists are joined."""
+    out: Dict[str, Any] = {}
+    for k, v in (obj.items() if isinstance(obj, dict) else []):
+        if isinstance(v, dict):
+            out.update(_flat(v, f"{prefix}{k}."))
+        else:
+            out[f"{prefix}{k}"] = ", ".join(map(str, v)) if isinstance(v, list) else v
+    return out
+
+
+WAZUH_COLUMNS = ["timestamp", "agent.name", "predecoder.hostname", "rule.description", "rule.level", "rule.groups", "data.srcip", "data.srcuser",
+                 "data.dstuser", "data.win.eventdata.targetUserName", "data.win.eventdata.ipAddress", "rule.id"]
+
+
+async def _wazuh(conn: _Conn, lucene: str, days: int, columns: Optional[List[str]] = None) -> list:
+    """A search of the alerts index (read-only by nature: it is the _search endpoint). `lucene` is a query string."""
+    basic = base64.b64encode(f"{conn.cfg['username']}:{conn.secret('password')}".encode()).decode()
+    resp = await conn.send("POST", f"https://{conn.cfg['host']}:{conn.cfg['port']}/wazuh-alerts-*/_search",
+                           {"Authorization": f"Basic {basic}", "Content-Type": "application/json"},
+                           {"size": ROWS, "sort": [{"timestamp": {"order": "desc"}}], "track_total_hits": True,
+                            **({"_source": columns} if columns else {}),
+                            "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": f"now-{days}d"}}},
+                                                          {"query_string": {"query": lucene}}]}}})
+    hits = (_body(resp).get("hits") or {}).get("hits")
+    if resp["status"] != 200 or not isinstance(hits, list):
+        why = ((_body(resp).get("error") or {}).get("root_cause") or [{}])[0] if isinstance(_body(resp).get("error"), dict) else {}
+        raise ToolError(f"Wazuh did not run the search (HTTP {resp['status']})" + (f": {str(why.get('reason'))[:300]}" if why.get("reason") else ""))
+    rows = [_flat(h.get("_source")) for h in hits if isinstance(h, dict)]
+    if columns:  # the same columns in the same order on every row, without the ones no row has
+        keep = [c for c in columns if any(r.get(c) not in (None, "") for r in rows)]
+        rows = [{c: r.get(c) for c in keep} for r in rows]
+    return rows
+
+
+async def wazuh_signins(conn: _Conn, i: dict) -> list:
+    u = i["user"]
+    return await _wazuh(conn, 'rule.groups:(authentication_success OR authentication_failed OR authentication_failures OR invalid_login) '
+                              f'AND (data.dstuser:"{u}" OR data.srcuser:"{u}" OR data.win.eventdata.targetUserName:"{u}")',
+                        i["days"], WAZUH_COLUMNS)
+
+
+async def wazuh_host_alerts(conn: _Conn, i: dict) -> list:
+    # the agent that reported it, or the host named in a forwarded log line (syslog collected by another agent)
+    h = i["host"]
+    return await _wazuh(conn, f'(agent.name:"{h}" OR predecoder.hostname:"{h}") AND rule.level:>={i["min_level"]}', i["days"], WAZUH_COLUMNS)
+
+
+async def wazuh_search(conn: _Conn, i: dict) -> list:
+    return await _wazuh(conn, i["query"], i["days"])
+
+
 def _days(default: int, most: int) -> dict:
     return {"name": "days", "type": "number", "description": "how many days back", "default": default, "min": 1, "max": most}
 
@@ -259,6 +334,16 @@ TOOLS: List[Dict[str, Any]] = [
     {"key": "crowdstrike_search", "system": "crowdstrike", "name": "CrowdStrike: Next-Gen SIEM search", "run": crowdstrike_search,
      "description": "Runs a Next-Gen SIEM query (CrowdStrike Query Language): any question about Falcon telemetry or logs held there.",
      "inputs": [{"name": "query", "type": "query", "description": "the query, ending in table() or groupBy() of the fields that answer the question"}, _days(7, 30)]},
+    {"key": "wazuh_signins", "system": "wazuh", "name": "Wazuh: sign-ins of a user", "run": wazuh_signins,
+     "description": "Sign-in alerts (successful and failed authentication) of one user from Wazuh: time, host, rule and source address.",
+     "inputs": [_USER, _days(10, 90)]},
+    {"key": "wazuh_host_alerts", "system": "wazuh", "name": "Wazuh: alerts on a host", "run": wazuh_host_alerts,
+     "description": "Wazuh alerts raised on one host (agent), newest first: time, rule, level and the user or address involved.",
+     "inputs": [{"name": "host", "type": "text", "description": "the host name exactly as Wazuh shows it (agent name, or the host in its logs)"}, _days(7, 90),
+                {"name": "min_level", "type": "number", "description": "lowest rule level to include (3 = everything notable, 7 = high, 12 = critical)", "default": 3, "min": 0, "max": 15}]},
+    {"key": "wazuh_search", "system": "wazuh", "name": "Wazuh: search alerts", "run": wazuh_search,
+     "description": "Searches Wazuh alerts with a query the copilot writes: any question about what Wazuh detected.",
+     "inputs": [{"name": "query", "type": "query", "description": "a Lucene query string over Wazuh alert fields, e.g. rule.groups:sshd AND data.srcip:203.0.113.9"}, _days(7, 90)]},
     {"key": "databricks_sql", "system": "databricks", "name": "Databricks: SQL statement", "run": databricks_sql,
      "description": "Runs one SQL SELECT statement on the organization's Databricks security lake.",
      "inputs": [{"name": "statement", "type": "query", "description": "one Databricks SQL SELECT statement with a LIMIT"}]},
@@ -322,7 +407,8 @@ def clean_inputs(tool: dict, raw: Any) -> Dict[str, Any]:
                 n = int(value)
             except (TypeError, ValueError):
                 raise ValueError(f"{name} must be a whole number")
-            out[name] = min(max(n, int(spec.get("min") or 1)), int(spec.get("max") or 365))
+            lo, hi = spec.get("min"), spec.get("max")
+            out[name] = min(max(n, 1 if lo is None else int(lo)), 365 if hi is None else int(hi))
         elif kind == "text":
             s = str(value).strip()
             if not _TEXT.fullmatch(s):

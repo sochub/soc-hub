@@ -15,10 +15,11 @@ from app.workflows.nodes import http as wfhttp
 from tests.audit_fixtures import hdr, run
 from tests.test_copilot_chat import CHAT, EXECUTE, llm  # noqa: F401  (fixture)
 
-SPLUNK, FALCON, DBX = "splunk.example.com", "api.eu-1.crowdstrike.com", "dbc-1.cloud.databricks.com"
+SPLUNK, FALCON, DBX, WAZUH = "splunk.example.com", "api.eu-1.crowdstrike.com", "dbc-1.cloud.databricks.com", "wazuh.example.com"
 TOOLS_URL = "/api/v1/copilot/tools"
 CONNECT = {"splunk": {"enabled": True, "host": SPLUNK, "token": "tok-splunk"},
            "crowdstrike": {"enabled": True, "host": FALCON, "client_id": "cid", "client_secret": "csecret"},
+           "wazuh": {"enabled": True, "host": WAZUH, "username": "soc_ro", "password": "tok-wazuh"},
            "databricks": {"enabled": True, "host": DBX, "warehouse_id": "wh1", "token": "tok-dbx",
                           "tables": "sec.auth_events(ts, user, src_ip)"}}
 
@@ -55,6 +56,15 @@ class Systems:
         if parts.hostname == FALCON:
             self.reads += 1  # not done on the first read
             return ok({"done": self.reads > 1, "events": [{"@timestamp": 1, "UserName": "ana", "ComputerName": "WS-12"}]})
+        if parts.hostname == WAZUH:
+            assert parts.port == 9200 and parts.path == "/wazuh-alerts-*/_search"
+            assert headers["Authorization"] == "Basic " + __import__("base64").b64encode(b"soc_ro:tok-wazuh").decode()
+            if "((" in body["query"]["bool"]["filter"][1]["query_string"]["query"]:
+                return {"status": 400, "headers": {}, "body": {"error": {"root_cause": [{"reason": "Failed to parse query [((]"}]}}}
+            return ok({"hits": {"total": {"value": 1}, "hits": [{"_source": {
+                "timestamp": "2026-12-01T08:00:00.000+0000", "agent": {"name": "ws-12"}, "full_log": "noise",
+                "rule": {"id": "5710", "level": 5, "description": "sshd: Attempt to login using a non-existent user", "groups": ["syslog", "sshd", "authentication_failed"]},
+                "data": {"srcip": "203.0.113.9", "srcuser": "ana"}}}]}})
         if parts.hostname == DBX:
             assert headers["Authorization"] == "Bearer tok-dbx" and body["warehouse_id"] == "wh1"
             if "nope" in body["statement"]:
@@ -103,7 +113,7 @@ def test_settings_and_each_tool(monkeypatch):
         async with AsyncSessionLocal() as db:
             assert "tok-splunk" not in json.dumps((await db.execute(select(Tenant.copilot_tools).where(Tenant.id == w.ta))).scalar())
             tools = {t["key"]: t for t in ct.available(await ct.settings_for(db, w.ta))}
-            assert len(tools) == 5 and ct.available(await ct.settings_for(db, w.tb)) == []
+            assert len(tools) == 8 and ct.available(await ct.settings_for(db, w.tb)) == []
             assert "sec.auth_events" in tools["databricks_sql"]["description"]
 
             async def go(key, inputs):
@@ -127,6 +137,18 @@ def test_settings_and_each_tool(monkeypatch):
             await go("crowdstrike_search", {"query": "#event_simpleName=ProcessRollup2 | groupBy(aid)"})
             assert sum(1 for x in systems.calls if x[2] == "/oauth2/token") == 1  # the token is reused
 
+            r = await go("wazuh_signins", {"user": "ana"})
+            assert r["ok"] and r["rows"] == [{"timestamp": "2026-12-01T08:00:00.000+0000", "agent.name": "ws-12",
+                                              "rule.description": "sshd: Attempt to login using a non-existent user", "rule.level": 5,
+                                              "rule.groups": "syslog, sshd, authentication_failed", "data.srcip": "203.0.113.9",
+                                              "data.srcuser": "ana", "rule.id": "5710"}], r
+            asked = systems.calls[-1][3]
+            assert asked["query"]["bool"]["filter"][0] == {"range": {"timestamp": {"gte": "now-10d"}}} and 'data.dstuser:"ana"' in asked["query"]["bool"]["filter"][1]["query_string"]["query"]
+            r = await go("wazuh_host_alerts", {"host": "ws-12", "min_level": 0})
+            assert r["ok"] and '(agent.name:"ws-12" OR predecoder.hostname:"ws-12") AND rule.level:>=0' == systems.calls[-1][3]["query"]["bool"]["filter"][1]["query_string"]["query"]
+            r = await go("wazuh_search", {"query": "rule.groups:sshd AND (("})
+            assert not r["ok"] and "Failed to parse query" in r["error"] and "tok-wazuh" not in json.dumps(r)
+
             r = await go("databricks_sql", {"statement": "SELECT user, count(*) n FROM sec.auth_events GROUP BY 1 LIMIT 5"})
             assert r["ok"] and r["rows"] == [{"user": "ana", "n": "3"}], r
             r = await go("databricks_sql", {"statement": "SELECT * FROM nope"})
@@ -134,7 +156,7 @@ def test_settings_and_each_tool(monkeypatch):
 
             logged = (await db.execute(select(AuditLog.changes, AuditLog.user_id).where(
                 AuditLog.tenant_id == w.ta, AuditLog.entity_type == "copilot_tool").order_by(AuditLog.id))).all()
-            assert len(logged) == 6 and {u for _, u in logged} == {w.users["analyst"]}
+            assert len(logged) == 9 and {u for _, u in logged} == {w.users["analyst"]}
             assert logged[0][0]["tool"] == "splunk_signins" and logged[0][0]["rows"] == 2 and "error" in logged[1][0]
     _world(monkeypatch, body)
 

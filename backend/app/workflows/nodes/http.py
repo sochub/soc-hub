@@ -539,7 +539,8 @@ def _sigv4(url, method, headers, body, creds) -> tuple[dict, str, str]:
     return dict(req.headers.items()), body, signature
 
 
-async def _send(url, method, headers, body, pinned_ip, secret=False, timeout: float = 15) -> dict:
+async def _send(url, method, headers, body, pinned_ip, secret=False, timeout: float = 15, verify=True) -> dict:
+    # verify: True, or an ssl.SSLContext that trusts a private CA (never False: the certificate is always checked)
     # target / Host / SNI are all built from the URL after substitution
     target, extensions = url, {}
     try:
@@ -562,7 +563,7 @@ async def _send(url, method, headers, body, pinned_ip, secret=False, timeout: fl
     async def _fetch():
         buf = bytearray()
         truncated = False
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, verify=verify) as client:
             async with client.stream(method, target, headers=headers, extensions=extensions, **kwargs) as resp:
                 async for chunk in resp.aiter_bytes():
                     buf.extend(chunk)
