@@ -220,14 +220,14 @@ export default function CopilotChat({ caseId, onClose }: CopilotChatProps) {
                                 {msg.role === 'assistant' ? <Bot size={16} /> : <UserIcon size={16} />}
                             </div>
                             <div className={cn(
-                                'rounded-md p-3 text-sm max-w-[85%] min-w-0 break-words [overflow-wrap:anywhere]',
+                                'rounded-md p-3 text-sm max-w-[85%] has-[table]:max-w-full min-w-0 break-words [overflow-wrap:anywhere]',
                                 msg.role === 'assistant'
                                     ? 'bg-panel text-fg border border-line'
                                     : 'bg-raised text-fg border border-line'
                             )}>
                                 {msg.role === 'assistant' ? (
                                     <>
-                                        <div className="copilot-markdown leading-relaxed">
+                                        <div className="copilot-markdown leading-relaxed [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
                                             <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
                                         </div>
                                         {msg.action && <CopilotActionCard action={msg.action} caseId={caseId} messageId={msg.id} />}
@@ -254,7 +254,7 @@ export default function CopilotChat({ caseId, onClose }: CopilotChatProps) {
                             <div className="w-7 h-7 rounded-md bg-raised border border-line text-fg-3 flex items-center justify-center shrink-0" aria-hidden>
                                 <UserIcon size={16} />
                             </div>
-                            <div className="rounded-md p-3 text-sm max-w-[85%] min-w-0 break-words [overflow-wrap:anywhere] bg-raised text-fg border border-line">
+                            <div className="rounded-md p-3 text-sm max-w-[85%] has-[table]:max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-raised text-fg border border-line">
                                 <p className="leading-relaxed whitespace-pre-wrap">{chatMutation.variables}</p>
                             </div>
                         </motion.div>
@@ -263,8 +263,8 @@ export default function CopilotChat({ caseId, onClose }: CopilotChatProps) {
                                 <Bot size={16} />
                             </div>
                             {streamed ? (
-                                <div aria-live="polite" className="rounded-md p-3 text-sm max-w-[85%] min-w-0 break-words [overflow-wrap:anywhere] bg-panel text-fg border border-line">
-                                    <div className="copilot-markdown leading-relaxed">
+                                <div aria-live="polite" className="rounded-md p-3 text-sm max-w-[85%] has-[table]:max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-panel text-fg border border-line">
+                                    <div className="copilot-markdown leading-relaxed [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
                                         <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamed}</ReactMarkdown>
                                     </div>
                                     <Loader2 size={13} className="mt-1.5 animate-spin text-accent" aria-label="Still working" />

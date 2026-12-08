@@ -343,6 +343,13 @@
 }
 .copilot-markdown table {
   @apply block max-w-full overflow-x-auto border-collapse my-2 text-xs;
+  /* A wide table scrolls sideways inside its bubble. macOS hides the scrollbar until you scroll, so an edge
+     shadow shows there is more: the first two layers scroll with the content and cover it at either end. */
+  background:
+    linear-gradient(to right, var(--color-panel) 40%, transparent) left / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--color-panel) 40%, transparent) right / 2.5rem 100% no-repeat local,
+    linear-gradient(to right, color-mix(in srgb, var(--color-fg) 22%, transparent), transparent) left / 0.75rem 100% no-repeat scroll,
+    linear-gradient(to left, color-mix(in srgb, var(--color-fg) 22%, transparent), transparent) right / 0.75rem 100% no-repeat scroll;
 }
 .copilot-markdown th {
   @apply bg-panel text-fg-2 font-semibold text-left p-2 border border-line;
