@@ -79,7 +79,7 @@ async def _shift(cid, seconds):
 async def _audits(tid, etype="time_entry"):
     async with AsyncSessionLocal() as d:
         return list((await d.execute(select(AuditLog).where(
-            AuditLog.tenant_id == tid, AuditLog.entity_type == etype))).scalars())
+            AuditLog.tenant_id == tid, AuditLog.entity_type == etype).order_by(AuditLog.id))).scalars())
 
 
 def test_heartbeat_extend_gap_and_no_audit(monkeypatch):
