@@ -51,7 +51,8 @@ class Indexer:
         self.agents = [_agent("ws-12"), _agent("ws-120", "002")]
         self.alerts = [
             {"timestamp": "2026-12-08T14:27:31.279+0000", "rule": {"level": 15, "description": "Multiple authentication failures"}, "agent": {"name": "ws-12"}},
-            {"timestamp": "2026-12-08T14:28:00.000+0000", "rule": {"level": 10, "description": "sshd: brute force"}, "agent": {"name": "ws-12"}},
+            {"timestamp": "2026-12-08T14:28:00.000+0000", "rule": {"level": 10, "description": "sshd: brute force"}, "agent": {"name": "wazuh.manager"},
+             "predecoder": {"hostname": "ws-12"}},
             {"timestamp": "2026-12-08T14:29:00.000+0000", "rule": {"level": 12}}]
 
     async def send(self, url, method, headers, body, pinned_ip, secret=False, timeout=15, verify=True):
@@ -145,7 +146,7 @@ async def _scenario(monkeypatch):
             alerts = {a.external_id: a for a in (await db.execute(select(Alert).where(Alert.tenant_id == tid))).scalars()}
             assert {k: (a.severity, a.title) for k, a in alerts.items()} == {
                 "id0": ("critical", "Multiple authentication failures (ws-12)"), "id1": ("medium", "sshd: brute force (ws-12)"),
-                "id2": ("high", "Wazuh alert (unknown agent)")}
+                "id2": ("high", "Wazuh alert (unknown host)")}
             assert alerts["id0"].source == "wazuh" and alerts["id0"].payload["rule"]["level"] == 15
             index, body, headers, verify, port = idx.calls[0]
             assert body["query"]["bool"]["filter"] == [{"range": {"timestamp": {"gte": "2026-12-08T14:25:00Z"}}}, {"range": {"rule.level": {"gte": "10"}}}]

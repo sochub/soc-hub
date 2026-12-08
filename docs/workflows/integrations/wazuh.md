@@ -38,7 +38,7 @@ trusted certificate, delete the `ca_cert` line from each HTTP step and skip that
 |---|---|
 | source | `wazuh` |
 | external id | the Wazuh document `_id` (a re-read alert is not created twice) |
-| title | `rule.description (agent.name)` |
+| title | `rule.description (host)`: `predecoder.hostname` when the log names its host (syslog collected by another agent), else `agent.name` |
 | severity | `rule.level`: 15 and up critical, 12 to 14 high, 7 to 11 medium, below that low (as the Wazuh dashboard groups them) |
 | payload | the whole Wazuh alert |
 
