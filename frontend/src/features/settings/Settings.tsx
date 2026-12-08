@@ -13,7 +13,6 @@ import GuestSettingsSection from '../guests/GuestSettingsSection';
 import ArtifactTypesSection from './ArtifactTypesSection';
 import ReportBrandingSection from './ReportBrandingSection';
 import RootCausesSection from './RootCausesSection';
-import ChecklistsSection from './ChecklistsSection';
 import DeviceEvidenceSection from './DeviceEvidenceSection';
 
 const SEVERITY_LABEL: Record<string, string> = {
@@ -399,7 +398,7 @@ export default function Settings() {
 
     const toc: [string, string][] = [
         ['sso', 'Single sign-on'], ['mfa', 'Two-factor'], ['sessions', 'Session length'], ['mcp', 'AI clients'],
-        ['guests', 'Case guests'], ['sla', 'SLA policies'], ['artifact-types', 'Artifact types'], ['report-branding', 'Report branding'], ['closure-details', 'Closure details'], ['checklists', 'Checklists'], ['device-evidence', 'Device evidence'],
+        ['guests', 'Case guests'], ['sla', 'SLA policies'], ['artifact-types', 'Artifact types'], ['report-branding', 'Report branding'], ['closure-details', 'Closure details'], ['device-evidence', 'Device evidence'],
     ];
 
     return (
@@ -561,7 +560,6 @@ export default function Settings() {
             {isAdmin && <div id="artifact-types" className="scroll-mt-4"><ArtifactTypesSection /></div>}
             {isAdmin && <div id="report-branding" className="scroll-mt-4"><ReportBrandingSection /></div>}
             {isAdmin && <div id="closure-details" className="scroll-mt-4"><RootCausesSection /></div>}
-            {isAdmin && <div id="checklists" className="scroll-mt-4"><ChecklistsSection /></div>}
             {isAdmin && <div id="device-evidence" className="scroll-mt-4"><DeviceEvidenceSection /></div>}
         </div>
     );

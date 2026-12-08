@@ -24,7 +24,7 @@ the incident report PDF, `PUT /api/v1/cases/{id}`, the `update_case` and `get_ca
 
 A short list of questions per incident type that should be answered before a verdict means much. Built-in lists:
 phishing, stolen credentials, malware, data exposure, suspicious cloud activity and vulnerability exploitation.
-Admins edit them, or add their own types, under Settings → Checklists (plain text: `## Name`, `keywords: a, b`,
+Admins edit them, or add their own types, under Settings → Copilot (plain text: `## Name`, `keywords: a, b`,
 one `- question` per line; the keywords decide which cases a list applies to).
 
 - **AI triage** answers the checklist of the case's type first, from the case's description, notes, events and
@@ -190,7 +190,7 @@ conversation. The general copilot (outside a case) is always private.
 ### Tools for outside systems
 
 The copilot can answer from a SIEM or data lake: "what are the last 10 days of sign-ins for this user?". An admin
-connects Splunk, CrowdStrike Next-Gen SIEM or Databricks in Settings > Copilot tools; the copilot then finds and
+connects Splunk, CrowdStrike Next-Gen SIEM or Databricks in Settings > Copilot; the copilot then finds and
 uses their tools in a case chat. A tool with plain inputs runs by itself, one that takes a query the copilot wrote
 waits for the analyst's Confirm. See [copilot tools](copilot/tools.md).
 
@@ -263,7 +263,7 @@ that were done), severity, time to contain and the playbook used. The copilot ci
 
 ### Organization profile
 
-**Settings → Integrations → Organization profile** (admins): free text that tells the copilot and AI triage what
+**Settings → Copilot → Organization profile** (admins): free text that tells the copilot and AI triage what
 is normal here: critical systems and their owners, privileged accounts, known benign activity (scanners, backup
 jobs, test ranges), the organization's own domains and IP ranges, expected working hours and sign-in countries,
 and any standing guidance. It is read with every chat turn and every triage, so a listed scanner is not rated as

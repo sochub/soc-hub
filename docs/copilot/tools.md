@@ -6,7 +6,7 @@ not a SIEM), so the copilot fetches them when asked and answers from the rows.
 
 ## Connecting a system
 
-**Settings > Copilot tools** (admins). Fill in the host and a read-only credential, tick **Connected**, save.
+**Settings > Copilot > Copilot tools** (admins). Fill in the host and a read-only credential, tick **Connected**, save.
 The tools of every connected system are then available in every case chat; nothing else to install. Secrets are
 stored encrypted and never shown again.
 

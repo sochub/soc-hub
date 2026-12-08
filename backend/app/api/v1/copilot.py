@@ -1327,7 +1327,7 @@ async def _run_action(db: AsyncSession, req: ActionExecuteRequest, current_user:
     return ActionResult(ok=True, message=msg, related=related)
 
 
-# ---- copilot tools: the outside systems an organization connects (Settings > Copilot tools) -----------------
+# ---- copilot tools: the outside systems an organization connects (Settings > Copilot) -----------------
 
 @router.get("/tools")
 async def read_tools(db: AsyncSession = Depends(deps.get_db), current_user: User = Depends(deps.require_admin),

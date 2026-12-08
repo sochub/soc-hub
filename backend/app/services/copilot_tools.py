@@ -1,7 +1,7 @@
 """Copilot tools: what the copilot can use to answer from a system outside the product (a SIEM search, a SQL
 statement), e.g. "what are the last 10 days of sign-ins for ana?".
 
-The tools are written here, one function each. An organization connects a system in Settings > Copilot tools
+The tools are written here, one function each. An organization connects a system in Settings > Copilot
 (host and a read-only credential); the tools of every connected system are what the copilot discovers: they are
 listed in its context, and for a message that asks for their data the model picks one and fills its inputs.
 
