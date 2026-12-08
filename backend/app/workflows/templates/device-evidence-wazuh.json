@@ -1,0 +1,562 @@
+{
+  "key": "device-evidence-wazuh",
+  "name": "Device evidence: Wazuh",
+  "vendor": "Wazuh",
+  "kind": "triage",
+  "description": "Started for a case asset: finds that host among the Wazuh agents and stores its open vulnerabilities (CVEs, worst first), network ports, running processes and local users, as the agent last reported them. Read-only.",
+  "trigger_type": "manual",
+  "trigger_filter": null,
+  "params": [
+    {
+      "key": "WAZUH_INDEXER_HOST",
+      "label": "Wazuh indexer host",
+      "placeholder": "wazuh-indexer.example.com",
+      "help": "The Wazuh indexer (not the manager or the dashboard). Host only, no https:// and no port."
+    },
+    {
+      "key": "WAZUH_INDEXER_PORT",
+      "label": "Indexer port",
+      "placeholder": "9200",
+      "help": "9200 unless you changed it."
+    },
+    {
+      "key": "WAZUH_INDEXER_USER",
+      "label": "Indexer user",
+      "placeholder": "soc-hub-read",
+      "help": "An indexer user that can only read. Its password goes in the secret WAZUH_INDEXER_PASSWORD."
+    }
+  ],
+  "secrets": [
+    {
+      "name": "WAZUH_INDEXER_PASSWORD",
+      "description": "Password of the read-only Wazuh indexer user.",
+      "hosts": [
+        "%%WAZUH_INDEXER_HOST%%"
+      ]
+    },
+    {
+      "name": "WAZUH_ROOT_CA",
+      "description": "The indexer's root certificate (PEM, root-ca.pem), so its self-signed certificate is trusted. Not confidential; it is kept with the secrets so the steps can read it.",
+      "hosts": [
+        "%%WAZUH_INDEXER_HOST%%"
+      ]
+    }
+  ],
+  "setup": "## Wazuh side\nAn **indexer** user that can only read (Dashboard > Indexer management > Security: a role with `read` on `wazuh-states-inventory-*` and `wazuh-states-vulnerabilities-*`, mapped to a new internal user). Put its password in the secret `WAZUH_INDEXER_PASSWORD` and the indexer's root certificate (`root-ca.pem`, the whole file) in `WAZUH_ROOT_CA`, both allowed for the indexer host.\n\nA Wazuh install signs its own certificates, so the HTTP steps carry `ca_cert`: that root is trusted for these requests only, and the certificate chain and host name are still checked. If your indexer has a publicly trusted certificate, delete the `ca_cert` line from each HTTP step and skip that secret.\n\n## Reaching it\nThe indexer is usually on a private network. Add its host to the organization's HTTP allowlist, and the server must run with `WORKFLOW_ALLOW_PRIVATE_ALLOWLIST=true` for an allowlisted private address to be reachable.\n\n## What it reads\nAll from the indexer, nothing from the agent itself:\n- `wazuh-states-inventory-system-*`: the agent by name (or by address for an IP asset).\n- `wazuh-states-vulnerabilities-*`: its open vulnerabilities, highest score first.\n- `wazuh-states-inventory-ports-*`, `-processes-*`, `-users-*`: what the agent's inventory scan last found.\n\nEach section shows up to 50 rows and says when there are more. The inventory indices exist from Wazuh 4.13 and the vulnerability index from 4.8; on an older version the host is not found. The agent's inventory scan runs hourly by default, so this is the last reported state, and the workflow does not know whether the agent is connected right now.\n\n## How it runs\nInstall, add the secrets, then **enable** the workflow. It is started for one asset: by **Pull device evidence** on a host or IP asset of a case, and by AI triage for the case's hosts. It is not meant to be run from the workflow list (it stops with a message when it has no asset).\n\n## What it never does\nNo active response, no command on the agent, no change in Wazuh: search requests only. The organization's never-query list (Settings > Device evidence) is checked before the lookup and again on the agent it returns; a refused host is recorded and nothing is read about it.\n\n## Failures\nEach request retries timeouts and HTTP 5xx (twice), and waits on HTTP 429. A request that still fails does not stop the run: that part of the evidence says it could not be read, with the HTTP status only.\n\nVerified against Wazuh 4.14 (single-node Docker install, one Linux agent). Windows and macOS agents use the same indices but were not tested: a field that differs shows as an empty cell.",
+  "graph": {
+    "nodes": [
+      {
+        "id": "start",
+        "type": "trigger",
+        "position": {
+          "x": 250,
+          "y": 40
+        },
+        "config": {}
+      },
+      {
+        "id": "has_asset",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 160
+        },
+        "config": {
+          "expression": "trigger.get('asset') is mapping and (trigger.asset.hostname ~ trigger.asset.address) | length > 0 and (trigger.asset.hostname ~ trigger.asset.address) | length < 300 and \"'\" not in (trigger.asset.hostname ~ trigger.asset.address) and '\\\\' not in (trigger.asset.hostname ~ trigger.asset.address) and ' ' not in (trigger.asset.hostname ~ trigger.asset.address)"
+        }
+      },
+      {
+        "id": "no_asset",
+        "type": "fail",
+        "position": {
+          "x": 560,
+          "y": 280
+        },
+        "config": {
+          "message": "Device evidence workflows are started for one asset: use Pull device evidence on a host or IP asset of a case (AI triage also starts them)."
+        }
+      },
+      {
+        "id": "guard",
+        "type": "device_guard",
+        "position": {
+          "x": 250,
+          "y": 400
+        },
+        "config": {
+          "tool": "Wazuh",
+          "hostname": "{{ trigger.asset.hostname }}"
+        }
+      },
+      {
+        "id": "find",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 520
+        },
+        "config": {
+          "method": "POST",
+          "url": "https://%%WAZUH_INDEXER_HOST%%:%%WAZUH_INDEXER_PORT%%/wazuh-states-inventory-system-*/_search",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "auth": {
+            "type": "basic",
+            "username": "%%WAZUH_INDEXER_USER%%",
+            "password": "{{ secrets.WAZUH_INDEXER_PASSWORD }}"
+          },
+          "ca_cert": "{{ secrets.WAZUH_ROOT_CA }}",
+          "on_rate_limit": "retry",
+          "body": {
+            "size": 50,
+            "query": "{{ {'prefix': {'agent.name': {'value': trigger.asset.hostname.split('.')[0], 'case_insensitive': true} } } if trigger.asset.hostname else {'term': {'agent.host.ip': trigger.asset.address} } }}"
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "lookup_ok",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 640
+        },
+        "config": {
+          "expression": "steps.find.output.get('status') == 200 and steps.find.output.get('body') is mapping and steps.find.output.body.get('hits') is mapping"
+        }
+      },
+      {
+        "id": "save_lookup_failed",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 760
+        },
+        "config": {
+          "tool": "Wazuh",
+          "status": "error",
+          "detail": "Wazuh: the agent lookup failed (HTTP {{ steps.find.output.get('status') or 'no answer' }}). Check the indexer user, its read access and the root certificate."
+        }
+      },
+      {
+        "id": "match",
+        "type": "device_guard",
+        "position": {
+          "x": 250,
+          "y": 880
+        },
+        "config": {
+          "tool": "Wazuh",
+          "hostname": "{{ trigger.asset.hostname }}",
+          "candidates": "{{ steps.find.output.body.hits.hits | map(attribute='_source') | list }}",
+          "name_key": "agent.name"
+        }
+      },
+      {
+        "id": "any",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 1000
+        },
+        "config": {
+          "expression": "steps.match.output.count > 0"
+        }
+      },
+      {
+        "id": "save_not_found",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 1120
+        },
+        "config": {
+          "tool": "Wazuh",
+          "status": "not_found",
+          "detail": "no agent named {{ trigger.asset.hostname or trigger.asset.address }} in Wazuh"
+        }
+      },
+      {
+        "id": "one",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 1240
+        },
+        "config": {
+          "expression": "steps.match.output.count == 1"
+        }
+      },
+      {
+        "id": "save_ambiguous",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 560,
+          "y": 1360
+        },
+        "config": {
+          "tool": "Wazuh",
+          "status": "ambiguous",
+          "detail": "{{ steps.match.output.count }} agents match {{ trigger.asset.hostname or trigger.asset.address }}; none was read",
+          "sections": [
+            {
+              "title": "Matching agents",
+              "rows": "{{ steps.match.output.matches }}",
+              "keys": [
+                "agent.id",
+                "agent.name",
+                "agent.host.ip",
+                "host.os.name",
+                "host.os.version",
+                "agent.version"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "vulns",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 1480
+        },
+        "config": {
+          "method": "POST",
+          "url": "https://%%WAZUH_INDEXER_HOST%%:%%WAZUH_INDEXER_PORT%%/wazuh-states-vulnerabilities-*/_search",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "auth": {
+            "type": "basic",
+            "username": "%%WAZUH_INDEXER_USER%%",
+            "password": "{{ secrets.WAZUH_INDEXER_PASSWORD }}"
+          },
+          "ca_cert": "{{ secrets.WAZUH_ROOT_CA }}",
+          "on_rate_limit": "retry",
+          "body": {
+            "size": 50,
+            "track_total_hits": true,
+            "query": {
+              "term": {
+                "agent.id": "{{ steps.match.output.device.agent.id }}"
+              }
+            },
+            "sort": [
+              {
+                "vulnerability.score.base": {
+                  "order": "desc",
+                  "missing": "_last",
+                  "unmapped_type": "float"
+                }
+              }
+            ],
+            "_source": [
+              "vulnerability.id",
+              "vulnerability.severity",
+              "vulnerability.score.base",
+              "package.name",
+              "package.version",
+              "vulnerability.scanner.condition",
+              "vulnerability.published_at",
+              "vulnerability.detected_at"
+            ]
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "ports",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 1600
+        },
+        "config": {
+          "method": "POST",
+          "url": "https://%%WAZUH_INDEXER_HOST%%:%%WAZUH_INDEXER_PORT%%/wazuh-states-inventory-ports-*/_search",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "auth": {
+            "type": "basic",
+            "username": "%%WAZUH_INDEXER_USER%%",
+            "password": "{{ secrets.WAZUH_INDEXER_PASSWORD }}"
+          },
+          "ca_cert": "{{ secrets.WAZUH_ROOT_CA }}",
+          "on_rate_limit": "retry",
+          "body": {
+            "size": 50,
+            "query": {
+              "term": {
+                "agent.id": "{{ steps.match.output.device.agent.id }}"
+              }
+            }
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "processes",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 1720
+        },
+        "config": {
+          "method": "POST",
+          "url": "https://%%WAZUH_INDEXER_HOST%%:%%WAZUH_INDEXER_PORT%%/wazuh-states-inventory-processes-*/_search",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "auth": {
+            "type": "basic",
+            "username": "%%WAZUH_INDEXER_USER%%",
+            "password": "{{ secrets.WAZUH_INDEXER_PASSWORD }}"
+          },
+          "ca_cert": "{{ secrets.WAZUH_ROOT_CA }}",
+          "on_rate_limit": "retry",
+          "body": {
+            "size": 50,
+            "query": {
+              "term": {
+                "agent.id": "{{ steps.match.output.device.agent.id }}"
+              }
+            },
+            "sort": [
+              {
+                "process.start": {
+                  "order": "desc",
+                  "missing": "_last",
+                  "unmapped_type": "date"
+                }
+              }
+            ]
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "users",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 1840
+        },
+        "config": {
+          "method": "POST",
+          "url": "https://%%WAZUH_INDEXER_HOST%%:%%WAZUH_INDEXER_PORT%%/wazuh-states-inventory-users-*/_search",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "auth": {
+            "type": "basic",
+            "username": "%%WAZUH_INDEXER_USER%%",
+            "password": "{{ secrets.WAZUH_INDEXER_PASSWORD }}"
+          },
+          "ca_cert": "{{ secrets.WAZUH_ROOT_CA }}",
+          "on_rate_limit": "retry",
+          "body": {
+            "size": 50,
+            "query": {
+              "term": {
+                "agent.id": "{{ steps.match.output.device.agent.id }}"
+              }
+            }
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "save_ok",
+        "type": "device_evidence_save",
+        "position": {
+          "x": 250,
+          "y": 1960
+        },
+        "config": {
+          "tool": "Wazuh",
+          "status": "ok",
+          "detail": "as the agent last reported it; Wazuh does not say here whether the agent is connected now",
+          "device": {
+            "id": "{{ steps.match.output.device.agent.id }}",
+            "hostname": "{{ steps.match.output.device.agent.name }}",
+            "os": "{{ ((steps.match.output.device.get('host') or {}).get('os') or {}).get('platform') ~ ' ' ~ ((steps.match.output.device.get('host') or {}).get('os') or {}).get('name') }}",
+            "os_version": "{{ (((steps.match.output.device.get('host') or {}).get('os') or {}).get('name') or '') ~ ' ' ~ (((steps.match.output.device.get('host') or {}).get('os') or {}).get('version') or '') }}",
+            "ip": "{{ (steps.match.output.device.agent.get('host') or {}).get('ip') }}"
+          },
+          "queries": [
+            "agent record",
+            "open vulnerabilities",
+            "network ports",
+            "running processes",
+            "local users"
+          ],
+          "sections": [
+            {
+              "title": "Open vulnerabilities",
+              "rows": "{{ (steps.vulns.output.body.hits.hits | map(attribute='_source') | list) if steps.vulns.output.get('status') == 200 and steps.vulns.output.get('body') is mapping and steps.vulns.output.body.get('hits') is mapping else [] }}",
+              "note": "{{ '' if steps.vulns.output.get('status') == 200 and steps.vulns.output.get('body') is mapping and steps.vulns.output.body.get('hits') is mapping else 'could not be read (HTTP ' ~ (steps.vulns.output.get('status') or 'no answer') ~ ')' }}",
+              "more": "{{ (steps.vulns.output.get('status') == 200 and steps.vulns.output.get('body') is mapping and steps.vulns.output.body.get('hits') is mapping) and ((steps.vulns.output.body.hits.get('total') or {}).get('value') or 0) > 50 }}",
+              "keys": [
+                "vulnerability.id",
+                "vulnerability.severity",
+                "vulnerability.score.base",
+                "package.name",
+                "package.version",
+                "vulnerability.scanner.condition",
+                "vulnerability.published_at",
+                "vulnerability.detected_at"
+              ]
+            },
+            {
+              "title": "Network ports",
+              "rows": "{{ (steps.ports.output.body.hits.hits | map(attribute='_source') | list) if steps.ports.output.get('status') == 200 and steps.ports.output.get('body') is mapping and steps.ports.output.body.get('hits') is mapping else [] }}",
+              "note": "{{ '' if steps.ports.output.get('status') == 200 and steps.ports.output.get('body') is mapping and steps.ports.output.body.get('hits') is mapping else 'could not be read (HTTP ' ~ (steps.ports.output.get('status') or 'no answer') ~ ')' }}",
+              "more": "{{ (steps.ports.output.get('status') == 200 and steps.ports.output.get('body') is mapping and steps.ports.output.body.get('hits') is mapping) and ((steps.ports.output.body.hits.get('total') or {}).get('value') or 0) > 50 }}",
+              "keys": [
+                "network.transport",
+                "interface.state",
+                "source.ip",
+                "source.port",
+                "destination.ip",
+                "destination.port",
+                "process.name",
+                "process.pid"
+              ]
+            },
+            {
+              "title": "Running processes",
+              "rows": "{{ (steps.processes.output.body.hits.hits | map(attribute='_source') | list) if steps.processes.output.get('status') == 200 and steps.processes.output.get('body') is mapping and steps.processes.output.body.get('hits') is mapping else [] }}",
+              "note": "{{ '' if steps.processes.output.get('status') == 200 and steps.processes.output.get('body') is mapping and steps.processes.output.body.get('hits') is mapping else 'could not be read (HTTP ' ~ (steps.processes.output.get('status') or 'no answer') ~ ')' }}",
+              "more": "{{ (steps.processes.output.get('status') == 200 and steps.processes.output.get('body') is mapping and steps.processes.output.body.get('hits') is mapping) and ((steps.processes.output.body.hits.get('total') or {}).get('value') or 0) > 50 }}",
+              "keys": [
+                "process.start",
+                "process.pid",
+                "process.name",
+                "process.command_line",
+                "process.args",
+                "process.parent.pid"
+              ]
+            },
+            {
+              "title": "Local users",
+              "rows": "{{ (steps.users.output.body.hits.hits | map(attribute='_source') | list) if steps.users.output.get('status') == 200 and steps.users.output.get('body') is mapping and steps.users.output.body.get('hits') is mapping else [] }}",
+              "note": "{{ '' if steps.users.output.get('status') == 200 and steps.users.output.get('body') is mapping and steps.users.output.body.get('hits') is mapping else 'could not be read (HTTP ' ~ (steps.users.output.get('status') or 'no answer') ~ ')' }}",
+              "more": "{{ (steps.users.output.get('status') == 200 and steps.users.output.get('body') is mapping and steps.users.output.body.get('hits') is mapping) and ((steps.users.output.body.hits.get('total') or {}).get('value') or 0) > 50 }}",
+              "keys": [
+                "user.name",
+                "user.id",
+                "user.groups",
+                "user.shell",
+                "user.home",
+                "login.status",
+                "user.password.status",
+                "user.password.last_change"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e_start_has_asset",
+        "source": "start",
+        "target": "has_asset",
+        "source_handle": null
+      },
+      {
+        "id": "e_has_asset_no_asset",
+        "source": "has_asset",
+        "target": "no_asset",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_has_asset_guard",
+        "source": "has_asset",
+        "target": "guard",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_guard_find",
+        "source": "guard",
+        "target": "find",
+        "source_handle": null
+      },
+      {
+        "id": "e_find_lookup_ok",
+        "source": "find",
+        "target": "lookup_ok",
+        "source_handle": null
+      },
+      {
+        "id": "e_lookup_ok_save_lookup_failed",
+        "source": "lookup_ok",
+        "target": "save_lookup_failed",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_lookup_ok_match",
+        "source": "lookup_ok",
+        "target": "match",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_match_any",
+        "source": "match",
+        "target": "any",
+        "source_handle": null
+      },
+      {
+        "id": "e_any_save_not_found",
+        "source": "any",
+        "target": "save_not_found",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_any_one",
+        "source": "any",
+        "target": "one",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_one_save_ambiguous",
+        "source": "one",
+        "target": "save_ambiguous",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_one_vulns",
+        "source": "one",
+        "target": "vulns",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_vulns_ports",
+        "source": "vulns",
+        "target": "ports",
+        "source_handle": null
+      },
+      {
+        "id": "e_ports_processes",
+        "source": "ports",
+        "target": "processes",
+        "source_handle": null
+      },
+      {
+        "id": "e_processes_users",
+        "source": "processes",
+        "target": "users",
+        "source_handle": null
+      },
+      {
+        "id": "e_users_save_ok",
+        "source": "users",
+        "target": "save_ok",
+        "source_handle": null
+      }
+    ]
+  }
+}

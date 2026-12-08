@@ -23,6 +23,7 @@ import SettingsHub from './features/settings/SettingsHub';
 const Dashboard = lazy(() => import('./features/cases/Dashboard'));
 const EscalationPolicy = lazy(() => import('./features/escalation/EscalationPolicy'));
 const TimeMetrics = lazy(() => import('./features/settings/TimeMetrics'));
+const CopilotSettings = lazy(() => import('./features/settings/CopilotSettings'));
 const AnalystWorkload = lazy(() => import('./features/settings/AnalystWorkload'));
 const AuditLogPage = lazy(() => import('./features/audit/AuditLogPage'));
 const MyQueue = lazy(() => import('./features/queue/MyQueue'));
@@ -128,6 +129,7 @@ function App() {
                     <Route path="workload" element={<AnalystWorkload />} />
                     <Route path="escalation" element={<EscalationPolicy />} />
                     <Route path="briefs" element={<BriefsSettings />} />
+                    <Route path="copilot" element={<CopilotSettings />} />
                   </Route>
                   <Route element={<RequireRole roles={['super_admin']} />}>
                     <Route path="tenants" element={<TenantManagement />} />

@@ -24,7 +24,7 @@ the incident report PDF, `PUT /api/v1/cases/{id}`, the `update_case` and `get_ca
 
 A short list of questions per incident type that should be answered before a verdict means much. Built-in lists:
 phishing, stolen credentials, malware, data exposure, suspicious cloud activity and vulnerability exploitation.
-Admins edit them, or add their own types, under Settings → Checklists (plain text: `## Name`, `keywords: a, b`,
+Admins edit them, or add their own types, under Settings → Copilot (plain text: `## Name`, `keywords: a, b`,
 one `- question` per line; the keywords decide which cases a list applies to).
 
 - **AI triage** answers the checklist of the case's type first, from the case's description, notes, events and
@@ -179,6 +179,21 @@ local Ollama by default (see [AI providers](#ai-providers)).
 See the design notes: [global widget](copilot/A-global-widget-design.md),
 [actions](copilot/B-actions-design.md).
 
+### Shared case chat
+
+On a case, the copilot chat is one conversation for the whole organization: everyone who opens the case sees every
+question, who asked it, and the copilot's answer, and anyone can confirm an action card (it runs with their own
+permissions, once). New messages from colleagues appear within a few seconds. The **Shared / Private** button in
+the copilot header switches to a chat only you see; shared is the default. Only an admin can clear the shared
+conversation. The general copilot (outside a case) is always private.
+
+### Tools for outside systems
+
+The copilot can answer from a SIEM or data lake: "what are the last 10 days of sign-ins for this user?". An admin
+connects Splunk, Wazuh, CrowdStrike Next-Gen SIEM or Databricks in Settings > Copilot; the copilot then finds and
+uses their tools in a case chat. A tool with plain inputs runs by itself, one that takes a query the copilot wrote
+waits for the analyst's Confirm. See [copilot tools](copilot/tools.md).
+
 ### Sources behind claims
 
 Every timeline entry and artifact the copilot is shown carries a label, and it is told to end each factual
@@ -223,7 +238,7 @@ already holds about the case, and hands it to the model:
 It is done by code, not by the model calling tools, so small local models get it too. It is read-only apart from
 the queued enrichment lookups. Each run has a budget (15 indicators, 4 seconds, 5 rows per kind); what did not
 fit is reported as "not checked". The copilot's welcome ends with a **What I looked at** line. Never another
-organization's data. Device evidence from Fleet, CrowdStrike, Defender and SentinelOne is
+organization's data. Device evidence from Fleet, CrowdStrike, Defender, SentinelOne and Wazuh is
 pulled by workflows: see [device evidence](copilot/device-evidence.md).
 
 ### Built-in security knowledge
@@ -248,7 +263,7 @@ that were done), severity, time to contain and the playbook used. The copilot ci
 
 ### Organization profile
 
-**Settings → Integrations → Organization profile** (admins): free text that tells the copilot and AI triage what
+**Settings → Copilot → Organization profile** (admins): free text that tells the copilot and AI triage what
 is normal here: critical systems and their owners, privileged accounts, known benign activity (scanners, backup
 jobs, test ranges), the organization's own domains and IP ranges, expected working hours and sign-in countries,
 and any standing guidance. It is read with every chat turn and every triage, so a listed scanner is not rated as

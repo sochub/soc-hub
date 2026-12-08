@@ -350,7 +350,7 @@ async def new_features(c: httpx.AsyncClient, tid: int, hero_ids: list[int]) -> N
                                 created_at=now - timedelta(minutes=minutes)))
         # Copilot: the demo has no model behind it, so it ships two recorded conversations (fictional, like the rest).
         general = CopilotSession(tenant_id=tid, user_id=me, case_id=None)
-        on_case = CopilotSession(tenant_id=tid, user_id=me, case_id=main)
+        on_case = CopilotSession(tenant_id=tid, user_id=me, case_id=main, shared=True)
         db.add_all([general, on_case])
         await db.flush()
         for sess, role, content, action, ago in (

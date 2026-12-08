@@ -17,7 +17,7 @@ _ID_RE = re.compile(r"^[a-z0-9_]+$")
 
 _SECRETS_ONLY_HTTP = "Secrets are only allowed in HTTP request URL, headers and body"
 _SECRETS_NO_TRANSFORM = "secrets can only be inserted, not transformed"
-_HTTP_SECRET_KEYS = ("url", "headers", "body", "auth")
+_HTTP_SECRET_KEYS = ("url", "headers", "body", "auth", "ca_cert")
 # auth.type -> (required keys, key that must be a {{ secrets.NAME }} reference)
 _AUTH_TYPES = {
     "oauth2_client_credentials": (("token_url", "client_id", "client_secret"), "client_secret"),

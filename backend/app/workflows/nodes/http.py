@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import re
+import ssl
 import time
 from secrets import token_urlsafe
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
@@ -41,6 +42,15 @@ logger = logging.getLogger(__name__)
 # SigV4 signature at DEBUG: never let that through.
 for _name in ("httpx", "httpcore", "botocore"):
     logging.getLogger(_name).setLevel(logging.WARNING)
+
+
+def trust_ca(pem: str) -> ssl.SSLContext:
+    """A context that trusts the public authorities plus one private root. The chain and the host name are still
+    verified. Strict RFC 5280 checking (Python 3.13's default) is off for it: the root that Wazuh's own
+    certificate tool generates has no key usage extension, and strict mode rejects every such install."""
+    ctx = ssl.create_default_context(cadata=pem)
+    ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    return ctx
 
 
 def _strings(o):
@@ -220,6 +230,20 @@ async def _request(nctx: NodeContext, config: dict) -> dict:
             names = {n for x in [url, *headers.keys(), *headers.values(), *_strings(body)] for n in rx.findall(x)}
             _log_secret_use(nctx.run.tenant_id, names, host, "blocked")
             raise
+    verify = True
+    if config.get("ca_cert"):
+        # A private root for a self-hosted tool (PEM text, or a secret holding it): trusted for this request only,
+        # on top of the public ones. ponytail: not used for an OAuth token request; add it there when a
+        # self-hosted tool with a private root needs one.
+        host = host or urlsplit(url).hostname or ""
+        _, _, ca, ca_used = await resolve_for_request(
+            nctx.db, nctx.run.tenant_id, url, {}, {"pem": str(config["ca_cert"])}, host, nonce, issued)
+        try:
+            verify = trust_ca(ca["pem"])
+        except (ssl.SSLError, ValueError):
+            raise NodeError("ca_cert could not be read as a certificate (PEM)") from None
+        used = {**used, **ca_used}
+    tls = {} if verify is True else {"verify": verify}
     hidden = used  # values masked out of this request's output and errors
     if auth not in (None, ""):
         try:
@@ -254,15 +278,15 @@ async def _request(nctx: NodeContext, config: dict) -> dict:
     outcome = "error"  # also for CancelledError/BaseException: only a completed request is "ok"
     try:
         if dpop_key is None:
-            resp = await _send(url, method, headers, body, pinned_ip, bool(hidden), _timeout(config))
+            resp = await _send(url, method, headers, body, pinned_ip, bool(hidden), _timeout(config), **tls)
         else:
             # One proof per request. hidden is a fresh dict here (it holds the token), never `used`.
             hidden["dpop:0"] = headers["DPoP"] = _dpop_proof(dpop_key, method, url, ath=ath)
-            resp = await _send(url, method, headers, body, pinned_ip, True, _timeout(config))
+            resp = await _send(url, method, headers, body, pinned_ip, True, _timeout(config), **tls)
             nonce_hdr = _header(resp, "dpop-nonce")
             if resp["status"] == 401 and "use_dpop_nonce" in _header(resp, "www-authenticate") and nonce_hdr:
                 hidden["dpop:1"] = headers["DPoP"] = _dpop_proof(dpop_key, method, url, nonce=nonce_hdr, ath=ath)
-                resp = await _send(url, method, headers, body, pinned_ip, True, _timeout(config))  # exactly one retry
+                resp = await _send(url, method, headers, body, pinned_ip, True, _timeout(config), **tls)  # exactly one retry
             if resp["status"] == 401 and "invalid_token" in _header(resp, "www-authenticate"):
                 _TOKENS.pop(token_key, None)  # the next run mints a fresh token
         out = redact(resp, hidden)
@@ -539,7 +563,8 @@ def _sigv4(url, method, headers, body, creds) -> tuple[dict, str, str]:
     return dict(req.headers.items()), body, signature
 
 
-async def _send(url, method, headers, body, pinned_ip, secret=False, timeout: float = 15) -> dict:
+async def _send(url, method, headers, body, pinned_ip, secret=False, timeout: float = 15, verify=True) -> dict:
+    # verify: True, or an ssl.SSLContext that trusts a private CA (never False: the certificate is always checked)
     # target / Host / SNI are all built from the URL after substitution
     target, extensions = url, {}
     try:
@@ -562,7 +587,7 @@ async def _send(url, method, headers, body, pinned_ip, secret=False, timeout: fl
     async def _fetch():
         buf = bytearray()
         truncated = False
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, verify=verify) as client:
             async with client.stream(method, target, headers=headers, extensions=extensions, **kwargs) as resp:
                 async for chunk in resp.aiter_bytes():
                     buf.extend(chunk)

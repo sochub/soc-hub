@@ -5,7 +5,6 @@ import { Plus, RefreshCw, Trash2, Copy, Check, ChevronRight } from 'lucide-react
 import HttpAllowlistCard from './HttpAllowlistCard';
 import SlackCard from './SlackCard';
 import AIProviderCard from './AIProviderCard';
-import OrgProfileCard from './OrgProfileCard';
 import ThreatIntelCard from './ThreatIntelCard';
 import MailboxCard from './MailboxCard';
 import SecretsCard from './SecretsCard';
@@ -29,7 +28,6 @@ type Row = { id: string; label: string; description: string; on: boolean | undef
 function useIntegrationIndex(tenantId: number | null, enabled: boolean, webhookCount: number | undefined): Row[] {
     const get = <T,>(key: unknown[], url: string) => ({ queryKey: key, queryFn: async () => (await api.get(url)).data as T, enabled });
     const ai = useQuery(get<{ source: 'tenant' | 'deployment'; enabled: boolean }>(['ai-config', tenantId], '/ai/config'));
-    const profile = useQuery(get<{ profile: string }>(['ai-profile', tenantId], '/ai/profile'));
     const ti = useQuery(get<{ sources: Record<string, boolean> }>(['ti-config', tenantId], '/enrichment/config'));
     const secrets = useQuery(get<unknown[]>(['secrets', tenantId], '/secrets/'));
     const mail = useQuery(get<unknown[]>(['mailboxes', tenantId], '/mailboxes/'));
@@ -42,7 +40,6 @@ function useIntegrationIndex(tenantId: number | null, enabled: boolean, webhookC
     return [
         { id: 'webhooks', label: 'Alert webhooks', description: 'Let your SIEM and other tools push alerts in.', on: webhookCount == null ? undefined : webhookCount > 0, onLabel: count(webhookCount, 'webhook') },
         { id: 'ai', label: 'AI provider', description: 'Model used by the copilot and triage.', on: ai.data ? ai.data.source === 'tenant' && ai.data.enabled : undefined, offLabel: 'Deployment default' },
-        { id: 'ai-profile', label: 'Organization profile', description: 'What the copilot and triage are told is normal here.', on: profile.data ? profile.data.profile.length > 0 : undefined, onLabel: 'Set', offLabel: 'Empty' },
         { id: 'threat-intel', label: 'Threat intelligence', description: 'Enrich IOCs and artifacts from external sources.', on: ti.data ? Object.values(ti.data.sources ?? {}).some(Boolean) : undefined },
         { id: 'secrets', label: 'Secrets', description: 'Credentials workflows can send to approved hosts.', on: secrets.data ? secrets.data.length > 0 : undefined, onLabel: count(secrets.data?.length, 'secret'), offLabel: 'None' },
         { id: 'mailboxes', label: 'Mailboxes', description: 'Turn incoming email into workflow triggers.', on: mail.data ? mail.data.length > 0 : undefined, onLabel: count(mail.data?.length, 'mailbox') },
@@ -201,7 +198,6 @@ export default function Integrations() {
 
                     {/* key: a tenant switch remounts the card so an unsaved draft never leaks across tenants */}
                     {section('ai', <AIProviderCard key={tenantId ?? 'none'} tenantId={tenantId} />)}
-                    {section('ai-profile', <OrgProfileCard key={`p${tenantId ?? 'none'}`} tenantId={tenantId} />)}
                     {section('threat-intel', <ThreatIntelCard key={tenantId ?? 'none'} tenantId={tenantId} />)}
                     {section('secrets', <SecretsCard key={tenantId ?? 'none'} tenantId={tenantId} />)}
                     {section('mailboxes', <MailboxCard key={`m${tenantId ?? 'none'}`} tenantId={tenantId} />)}

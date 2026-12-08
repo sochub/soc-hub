@@ -105,7 +105,7 @@ def test_copilot_llm_calls_hold_no_db_connection(monkeypatch):
             sids.append(r.json()["id"])
             r = await c.post("/api/v1/copilot/chat", headers=h, json={"session_id": sids[0], "message": "hello"})
             assert r.status_code == 200 and r.json()["content"] == "hi there", r.text
-            r = await c.post(f"/api/v1/copilot/sessions/{w.case}/restart", headers=h)
+            r = await c.post(f"/api/v1/copilot/sessions/{w.case}/restart?private=true", headers=h)
             # the model's text, then the "What I looked at" line the application adds
             assert r.status_code == 200 and r.json()["messages"][0]["content"].startswith("briefing"), r.text
             assert "What I looked at" in r.json()["messages"][0]["content"]

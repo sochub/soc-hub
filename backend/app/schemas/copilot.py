@@ -10,6 +10,8 @@ class CopilotMessageSchema(BaseModel):
     session_id: int
     role: str
     content: str
+    user_id: Optional[int] = None
+    user_name: Optional[str] = None
     action: Optional[ActionProposal] = None
     suggestions: Optional[List[ActionProposal]] = None
     created_at: datetime
@@ -33,6 +35,7 @@ class CopilotSessionSchema(BaseModel):
     case_id: Optional[int] = None
     tenant_id: int
     user_id: int
+    shared: bool = False
     created_at: datetime
     updated_at: Optional[datetime] = None
     messages: List[CopilotMessageSchema] = []

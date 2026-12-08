@@ -8,7 +8,7 @@ import type { CopilotAction, ActionResult } from '../../types';
 import { Button, Input, Select, Textarea, TONE_TEXT } from '../../components/ui';
 import { CASE_OUTCOMES } from '../cases/outcomes';
 
-const WRITE_ACTIONS = new Set(['create_case', 'add_artifact', 'add_timeline_note', 'update_case', 'apply_playbook', 'complete_task']);
+const WRITE_ACTIONS = new Set(['create_case', 'add_artifact', 'add_timeline_note', 'update_case', 'apply_playbook', 'complete_task', 'run_tool']);
 /** Writes that land on one case: the card names that case before Confirm. */
 const CASE_ACTIONS = new Set(['add_artifact', 'add_timeline_note', 'update_case', 'apply_playbook', 'complete_task']);
 
@@ -20,6 +20,7 @@ const ACTION_LABEL: Record<string, string> = {
     find_related: 'Find related cases',
     apply_playbook: 'Apply playbook',
     complete_task: 'Complete task',
+    run_tool: 'Run tool',
 };
 
 /** Exact payload preview so the user sees what will be written before confirming. */
@@ -69,9 +70,27 @@ function ParamPreview({ action }: { action: CopilotAction }) {
                     Evidence: {String(p.evidence)}
                 </blockquote>
             ) : null;
+        case 'run_tool':
+            // What will be sent to the outside system: the tool's inputs (a query the analyst can correct).
+            return (
+                <dl className="my-1.5 space-y-0.5 text-xs">
+                    {toolInputs(action).map((k) => (
+                        <div key={k}><dt className="inline text-fg-3">{k}: </dt><dd className="inline"><code className="bg-panel text-accent px-1 py-0.5 whitespace-pre-wrap break-words">{String(p[k])}</code></dd></div>
+                    ))}
+                </dl>
+            );
         default:
             return null;
     }
+}
+
+/** A tool proposal's inputs: every param but the tool's own key. */
+function toolInputs(action: CopilotAction): string[] {
+    return Object.keys(action.params).filter((k) => k !== 'tool');
+}
+
+function editableKeys(action: CopilotAction): string[] {
+    return action.type === 'run_tool' ? toolInputs(action) : EDITABLE[action.type] ?? [];
 }
 
 /** What the analyst may change before Confirm, per action (mirrors _EDITABLE in backend/app/api/v1/copilot.py). */
@@ -123,7 +142,7 @@ function EditFields({ draft, onChange }: { draft: Draft; onChange: (d: Draft) =>
                         </Select>
                     );
                 }
-                if (key === 'content' || key === 'description' || key === 'evidence') {
+                if (key === 'content' || key === 'description' || key === 'evidence' || text.length > 40) {
                     return <Textarea key={key} rows={key === 'content' ? 3 : 2} placeholder={key} className="text-xs" {...common} />;
                 }
                 return <Input key={key} inputSize="sm" placeholder={key === 'tags' ? 'tags, comma-separated' : key} {...common} />;
@@ -252,7 +271,9 @@ export default function CopilotActionCard(props: Props) {
             {result && (
                 <div className="text-fg">
                     <p className="flex items-center gap-1.5">
-                        <Check size={14} className={`${TONE_TEXT.ok} shrink-0`} aria-hidden />
+                        {result.ok === false
+                            ? <X size={14} className="text-severity-critical shrink-0" aria-hidden />
+                            : <Check size={14} className={`${TONE_TEXT.ok} shrink-0`} aria-hidden />}
                         {result.message}
                     </p>
                     {result.case_id && action.type === 'create_case' && (
@@ -305,12 +326,12 @@ export default function CopilotActionCard(props: Props) {
                     >
                         <Check size={13} aria-hidden /> Confirm
                     </Button>
-                    {EDITABLE[action.type] && (
+                    {editableKeys(action).length > 0 && (
                         <Button
                             size="sm" variant="ghost" disabled={exec.isPending}
                             aria-label={draft ? `Discard edits: ${label}` : `Edit before confirming: ${label}`}
                             onClick={() => setDraft(draft ? null : Object.fromEntries(
-                                EDITABLE[action.type].map((key) => [key, proposed(action, key)])))}
+                                editableKeys(action).map((key) => [key, proposed(action, key)])))}
                         >
                             {draft ? 'Cancel edit' : <><Pencil size={13} aria-hidden /> Edit</>}
                         </Button>

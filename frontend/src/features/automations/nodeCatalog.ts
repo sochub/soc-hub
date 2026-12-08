@@ -88,6 +88,8 @@ export const NODE_DEFS: NodeDef[] = [
               help: 'retry: wait for Retry-After (up to 10 s) and ask again; a 429 that persists is retried like a timeout. Empty: the 429 is returned for the workflow to branch on' },
             { key: 'paginate', label: 'Follow pages (JSON, optional)', kind: 'json', placeholder: '{"mode": "cursor", "items": "data", "param": "cursor", "next": "pagination.nextCursor", "max_pages": 5}',
               help: 'mode: page (param, page_size), offset (param, total), cursor (param, next) or next_url (next). items is the path of the list in the body. The merged list is output.all_items; output.more_pages says more remained. A next link is followed only on the same host' },
+            { key: 'ca_cert', label: 'Private root certificate (optional)', kind: 'text', placeholder: '{{ secrets.ROOT_CA }}',
+              help: 'For a self-hosted tool that signs its own certificate: the root (PEM) as a secret. It is trusted for this request only; the chain and host name are still checked' },
             { key: 'auth', label: 'Auth (JSON, optional)', kind: 'json', placeholder: '{"type": "oauth2_client_credentials", "token_url": "https://login.example.com/oauth2/token", "client_id": "...", "client_secret": "{{ secrets.CLIENT_SECRET }}", "scope": "..."}', help: 'type: oauth2_client_credentials (token_url, client_id, client_secret, scope?), basic (username, password) aws_sigv4 (access_key_id, secret_access_key, session_token?, region, service), google_service_account (service_account_key, scopes, subject?) or oauth2_private_key_jwt (token_url, client_id, private_key, scope, key_id?, dpop?). The secret field must be {{ secrets.NAME }}; tokens, headers and signatures never reach output' },
         ],
     },

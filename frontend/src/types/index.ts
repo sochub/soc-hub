@@ -176,6 +176,7 @@ export interface SSOConfig {
 
 export type CopilotActionType =
   | 'create_case'
+  | 'run_tool'
   | 'add_artifact'
   | 'add_timeline_note'
   | 'update_case'
