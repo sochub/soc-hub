@@ -28,6 +28,7 @@ export default function SettingsHub() {
                 { label: 'Users', to: '/settings/users', show: isAdmin },
                 { label: 'Escalation', to: '/settings/escalation', show: isAdmin },
                 { label: 'Briefs', to: '/settings/briefs', show: isAdmin },
+                { label: 'Copilot tools', to: '/settings/copilot-tools', show: isAdmin },
                 { label: 'Audit log', to: '/settings/audit', show: isAdmin },
             ],
         },
