@@ -401,7 +401,7 @@ def test_proposal_lifecycle():
         for index in (None, 1):
             r = await c.post(EXECUTE, headers=h, json={**note, "message_id": cancelled, "suggestion_index": index})
             assert r.status_code == 409, r.text
-        read = (await c.get(f"/api/v1/copilot/sessions/{w.case}", headers=h)).json()["messages"][0]
+        read = (await c.get(f"/api/v1/copilot/sessions/{w.case}?private=true", headers=h)).json()["messages"][0]
         assert read["action"]["state"] == "cancelled"
         assert [s["state"] for s in read["suggestions"]] == [None, "dismissed"]
         assert await _notes(w.case) == []
@@ -429,7 +429,7 @@ def test_stored_malformed_action_does_not_break_the_session():
         sid, (bad, good) = await _session(w, w.case, [
             {"action": {"type": "add_artifact", "summary": "", "params": "203.0.113.5"}},
             {"action": {"type": "add_artifact", "summary": "", "params": {"value": "203.0.113.5"}}}])
-        r = await c.get(f"/api/v1/copilot/sessions/{w.case}", headers=h)
+        r = await c.get(f"/api/v1/copilot/sessions/{w.case}?private=true", headers=h)
         assert r.status_code == 200, r.text
         assert [m["action"] is None for m in r.json()["messages"]] == [True, False]
         r = await c.post(EXECUTE, headers=h, json={"type": "add_artifact", "params": {}, "message_id": bad})
@@ -534,4 +534,33 @@ def test_explicit_instruction_survives_a_silent_model(llm):
         r = await c.post(CHAT, headers=h, json={"session_id": sid, "case_id": w.case,
                                                 "message": "should we raise the severity to high?"})
         assert r.json().get("action") is None
+    _world(body)
+
+
+def test_case_chat_is_shared_unless_private(llm):
+    """One conversation per case for the whole organization, each question under its asker's name; `private`
+    is the caller's own, closed to colleagues; only an admin clears the shared one."""
+    async def body(c, w):
+        analyst, admin = hdr(w, "analyst"), hdr(w, "admin")
+        url = f"/api/v1/copilot/sessions/{w.case}"
+        shared = (await c.get(url, headers=analyst)).json()
+        assert shared["shared"] and (await c.get(url, headers=admin)).json()["id"] == shared["id"]
+        r = await c.post(CHAT, headers=admin, json={"session_id": shared["id"], "message": "who logged in?"})
+        assert r.status_code == 200, r.text
+        asked = [m for m in (await c.get(url, headers=analyst)).json()["messages"] if m["role"] == "user"]
+        assert [m["user_id"] for m in asked] == [w.users["admin"]] and asked[0]["user_name"]
+
+        mine = (await c.get(url, headers=analyst, params={"private": True})).json()
+        theirs = (await c.get(url, headers=admin, params={"private": True})).json()
+        assert not mine["shared"] and len({mine["id"], theirs["id"], shared["id"]}) == 3
+        r = await c.post(CHAT, headers=admin, json={"session_id": mine["id"], "message": "peek"})
+        assert r.status_code == 404
+        # another organization never reaches the shared one
+        r = await c.post(CHAT, headers=hdr(w, "admin_b"), json={"session_id": shared["id"], "message": "peek"})
+        assert r.status_code == 404
+
+        assert (await c.post(f"{url}/restart", headers=analyst)).status_code == 403
+        assert (await c.post(f"{url}/restart", headers=analyst, params={"private": True})).status_code == 200
+        fresh = await c.post(f"{url}/restart", headers=admin)
+        assert fresh.status_code == 200 and fresh.json()["id"] != shared["id"]
     _world(body)

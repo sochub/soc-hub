@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Send, Bot, User as UserIcon, Loader2, Eraser, X, Sparkles, AlertTriangle, Square } from 'lucide-react';
+import { Send, Bot, User as UserIcon, Loader2, Eraser, X, Sparkles, AlertTriangle, Square, Users, Lock } from 'lucide-react';
 import { api } from '../../api/client';
 import { apiErrorMessage } from '../../api/errors';
 import { cn } from '../../lib/utils';
@@ -9,7 +9,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import CopilotActionCard, { CopilotSuggestionChip } from './CopilotActionCard';
 import { sendChat, wasStopped } from './chatStream';
-import type { CopilotAction } from '../../types';
+import type { CopilotAction, User } from '../../types';
 import { Button, Skeleton, TONE_TEXT } from '../../components/ui';
 
 /** Mirrors CopilotChatRequest.message (backend/app/schemas/copilot.py). */
@@ -35,6 +35,8 @@ interface Message {
     session_id: number;
     role: 'user' | 'assistant';
     content: string;
+    user_id?: number | null;
+    user_name?: string | null;
     action?: CopilotAction | null;
     suggestions?: CopilotAction[] | null;
     created_at: string;
@@ -56,14 +58,18 @@ interface CopilotChatProps {
 export default function CopilotChat({ caseId, onClose }: CopilotChatProps) {
     const isCase = !!caseId && caseId > 0;
     const [input, setInput] = useState('');
+    // A case's chat is shared with everyone on the case unless the analyst switches to their private one.
+    const [isPrivate, setIsPrivate] = useState(false);
+    const shared = isCase && !isPrivate;
     // The reply so far while it streams; replaced by the stored message once the server has settled it.
     const [streamed, setStreamed] = useState('');
     const abortRef = useRef<AbortController | null>(null);
+    const sendingRef = useRef(false);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLTextAreaElement>(null);
     const queryClient = useQueryClient();
 
-    const sessionKey = isCase ? ['copilot-session', caseId] : ['copilot-session', 'general'];
+    const sessionKey = isCase ? ['copilot-session', caseId, shared ? 'shared' : 'private'] : ['copilot-session', 'general'];
 
     const { data: aiInfo } = useQuery({
         queryKey: ['ai-info'],
@@ -73,10 +79,16 @@ export default function CopilotChat({ caseId, onClose }: CopilotChatProps) {
     const { data: session, isLoading: isLoadingSession, isError: sessionFailed, refetch: retrySession } = useQuery<Session>({
         queryKey: sessionKey,
         queryFn: async () => {
-            const url = isCase ? `/copilot/sessions/${caseId}` : '/copilot/sessions/general';
+            const url = isCase ? `/copilot/sessions/${caseId}?private=${!shared}` : '/copilot/sessions/general';
             return (await api.get(url)).data;
         },
+        // ponytail: colleagues' questions and answers arrive by polling; push them (SSE) if 5 s feels slow.
+        // Not while this user's own turn is in flight: its provisional bubbles would show twice.
+        refetchInterval: () => (shared && !sendingRef.current ? 5000 : false),
     });
+    const { data: me } = useQuery({ queryKey: ['currentUser'], queryFn: async () => (await api.get('/users/me')).data as User, staleTime: 300_000, enabled: shared });
+    // The shared chat is everyone's record of the investigation: only an admin clears it (the server enforces it).
+    const canClear = !shared || me?.role === 'admin' || !!me?.is_super_admin;
 
     const messages = session?.messages || [];
 
@@ -87,6 +99,7 @@ export default function CopilotChat({ caseId, onClose }: CopilotChatProps) {
     const chatMutation = useMutation({
         mutationFn: async (message: string) => {
             abortRef.current = new AbortController();
+            sendingRef.current = true;
             setStreamed('');
             return sendChat<Message>(
                 { case_id: isCase ? caseId : null, session_id: session?.id, message },
@@ -98,13 +111,13 @@ export default function CopilotChat({ caseId, onClose }: CopilotChatProps) {
         onError: (_e, message) => setInput((current) => current || message),
         // On error too: a gateway timeout can still leave a saved reply on the server. Returned, so the
         // provisional bubble stays until the stored message is on screen.
-        onSettled: () => queryClient.invalidateQueries({ queryKey: sessionKey }),
+        onSettled: () => { sendingRef.current = false; return queryClient.invalidateQueries({ queryKey: sessionKey }); },
     });
     // Stop is the user's choice, not a failure: the server drops the exchange and the text is back in the input.
     const failure = chatMutation.isError && !wasStopped(chatMutation.error) ? sendFailure(chatMutation.error) : null;
 
     const restartMutation = useMutation({
-        mutationFn: async () => (await api.post(`/copilot/sessions/${isCase ? caseId : 'general'}/restart`)).data,
+        mutationFn: async () => (await api.post(isCase ? `/copilot/sessions/${caseId}/restart?private=${!shared}` : '/copilot/sessions/general/restart')).data,
         onSuccess: () => { chatMutation.reset(); return queryClient.invalidateQueries({ queryKey: sessionKey }); },
     });
 
@@ -143,15 +156,29 @@ export default function CopilotChat({ caseId, onClose }: CopilotChatProps) {
                     )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                        variant="ghost" size="sm"
-                        onClick={() => restartMutation.mutate()}
-                        disabled={restartMutation.isPending || chatMutation.isPending || isLoadingSession}
-                        title="Clear conversation"
-                    >
-                        {restartMutation.isPending ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Eraser size={13} aria-hidden />}
-                        Clear
-                    </Button>
+                    {isCase && (
+                        <Button
+                            variant="ghost" size="sm"
+                            aria-pressed={isPrivate}
+                            onClick={() => { chatMutation.reset(); setIsPrivate((v) => !v); }}
+                            disabled={chatMutation.isPending}
+                            title={isPrivate ? 'Only you see this chat. Switch to the chat shared with everyone on the case.' : 'Everyone on the case sees this chat. Switch to a chat only you see.'}
+                        >
+                            {isPrivate ? <Lock size={13} aria-hidden /> : <Users size={13} aria-hidden />}
+                            {isPrivate ? 'Private' : 'Shared'}
+                        </Button>
+                    )}
+                    {canClear && (
+                        <Button
+                            variant="ghost" size="sm"
+                            onClick={() => restartMutation.mutate()}
+                            disabled={restartMutation.isPending || chatMutation.isPending || isLoadingSession}
+                            title={shared ? 'Clear the conversation for everyone' : 'Clear conversation'}
+                        >
+                            {restartMutation.isPending ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Eraser size={13} aria-hidden />}
+                            Clear
+                        </Button>
+                    )}
                     {onClose && (
                         <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close copilot" title="Close (⌘J)">
                             <X size={16} />
@@ -169,9 +196,11 @@ export default function CopilotChat({ caseId, onClose }: CopilotChatProps) {
                         <p>This conversation could not be loaded.</p>
                         <div className="mt-2 flex items-center gap-2">
                             <Button size="sm" variant="secondary" onClick={() => retrySession()}>Retry</Button>
-                            <Button size="sm" variant="secondary" onClick={() => restartMutation.mutate()} disabled={restartMutation.isPending}>
-                                Clear conversation
-                            </Button>
+                            {canClear && (
+                                <Button size="sm" variant="secondary" onClick={() => restartMutation.mutate()} disabled={restartMutation.isPending}>
+                                    Clear conversation
+                                </Button>
+                            )}
                         </div>
                     </div>
                 ) : (
@@ -207,7 +236,12 @@ export default function CopilotChat({ caseId, onClose }: CopilotChatProps) {
                                         ))}
                                     </>
                                 ) : (
-                                    <p className="leading-relaxed whitespace-pre-wrap">{msg.content}</p>
+                                    <>
+                                        {shared && msg.user_name && (
+                                            <p className="mb-1 text-xs font-medium text-fg-3">{msg.user_id === me?.id ? 'You' : msg.user_name}</p>
+                                        )}
+                                        <p className="leading-relaxed whitespace-pre-wrap">{msg.content}</p>
+                                    </>
                                 )}
                             </div>
                         </motion.div>
@@ -271,7 +305,7 @@ export default function CopilotChat({ caseId, onClose }: CopilotChatProps) {
                             // Enter sends, Shift+Enter adds a line; never send mid-IME composition.
                             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); handleSubmit(); }
                         }}
-                        placeholder={isCase ? 'Ask about this case…' : 'Ask about the queue or SOC topics…'}
+                        placeholder={shared ? 'Ask about this case (everyone on the case sees it)…' : isCase ? 'Ask about this case (only you see it)…' : 'Ask about the queue or SOC topics…'}
                         disabled={isLoadingSession || !session}
                         aria-label="Message the copilot"
                         className="block w-full max-h-48 resize-none overflow-y-auto bg-panel border border-line-strong rounded-md py-2.5 pl-3 pr-10 text-sm focus:outline-2 focus:-outline-offset-1 focus:outline-accent text-fg placeholder:text-muted disabled:opacity-50"

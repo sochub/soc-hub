@@ -8,7 +8,7 @@ from typing import Any, AsyncIterator, List, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import delete, func, text
+from sqlalchemy import and_, delete, func, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -33,7 +33,7 @@ from app.schemas.copilot_action import (
     ActionDismissRequest, ActionExecuteRequest, ActionProposal, ActionResult, RelatedCase, WRITE_ACTIONS,
     ACTION_TYPES, live_state,
 )
-from app.services import gather, knowledge, playbook_context, precedents, sources
+from app.services import gather, copilot_tools, knowledge, playbook_context, precedents, sources
 from app.utils.audit import create_audit_log
 from app.utils.copilot_heuristics import (
     detect_indicators, extract_note_text, is_note_request, is_declarative_finding,
@@ -56,7 +56,8 @@ _ACTION_KEYWORDS = re.compile(
     re.IGNORECASE,
 )
 # Actions that write to (or read from) one case, so their proposal carries the target case.
-_CASE_ACTIONS = {"add_artifact", "add_timeline_note", "update_case", "apply_playbook", "find_related", "complete_task"}
+_CASE_ACTIONS = {"add_artifact", "add_timeline_note", "update_case", "apply_playbook", "find_related", "complete_task",
+                 "run_tool"}
 # "case #12", "case 12" or "#12" in the analyst's message; not the "10" of "case 10.0.0.1".
 _CASE_REF = re.compile(r"(?:\bcase\s*#?\s*|#)(\d{1,9})(?![.\d])", re.IGNORECASE)
 _SESSION_LOCK_NS = 0x436F5069  # advisory-lock namespace for copilot session get-or-create
@@ -257,16 +258,23 @@ async def _build_full_case_context(
     return context
 
 
+def _mine_or_shared(user_id: int):
+    """Sessions a user may read and write: their own, and any shared one (the tenant is checked beside it)."""
+    return or_(CopilotSession.user_id == user_id, CopilotSession.shared.is_(True))
+
+
 async def _existing_session(
-    db: AsyncSession, tenant_id: int, user_id: int, case_id: Optional[int]
+    db: AsyncSession, tenant_id: int, user_id: int, case_id: Optional[int], shared: bool = False,
 ) -> Optional[CopilotSession]:
-    """The user's newest session for a case (or the general one when `case_id` is None), with its messages."""
+    """The case's shared session, or the user's newest private one for a case (the general one when `case_id`
+    is None), with its messages."""
     result = await db.execute(
         select(CopilotSession)
         .options(selectinload(CopilotSession.messages))
         .where(
             CopilotSession.case_id == case_id if case_id is not None else CopilotSession.case_id.is_(None),
-            CopilotSession.user_id == user_id,
+            CopilotSession.shared.is_(True) if shared else and_(
+                CopilotSession.user_id == user_id, CopilotSession.shared.is_(False)),
             CopilotSession.tenant_id == tenant_id,
         )
         .order_by(CopilotSession.created_at.desc())
@@ -276,24 +284,26 @@ async def _existing_session(
 
 async def _store_session(
     db: AsyncSession, tenant_id: int, user_id: int, case_id: Optional[int], welcome_text: str,
-    action: Optional[Dict[str, Any]] = None,
+    action: Optional[Dict[str, Any]] = None, shared: bool = False,
 ) -> CopilotSession:
     """Insert the session with its briefing — unless another request (a second tab) stored one while this one
     was waiting on the model. There is no unique constraint to lean on, so the re-check and the insert run
-    under a per-user advisory lock held until commit."""
-    await db.execute(text("SELECT pg_advisory_xact_lock(:ns, :uid)"), {"ns": _SESSION_LOCK_NS, "uid": user_id})
-    session = await _existing_session(db, tenant_id, user_id, case_id)
+    under an advisory lock held until commit: per user, or per case for the shared session (two colleagues
+    opening the same case)."""
+    await db.execute(text("SELECT pg_advisory_xact_lock(:ns, :key)"),
+                     {"ns": _SESSION_LOCK_NS + shared, "key": case_id if shared else user_id})
+    session = await _existing_session(db, tenant_id, user_id, case_id, shared)
     if session is None:
-        session = CopilotSession(case_id=case_id, tenant_id=tenant_id, user_id=user_id)
+        session = CopilotSession(case_id=case_id, tenant_id=tenant_id, user_id=user_id, shared=shared)
         db.add(session)
         await db.flush()
         db.add(CopilotMessage(session_id=session.id, role="assistant", content=welcome_text, action=action))
     await db.commit()
-    return await _existing_session(db, tenant_id, user_id, case_id)
+    return await _existing_session(db, tenant_id, user_id, case_id, shared)
 
 
 async def _create_session_with_briefing(
-    db: AsyncSession, case_id: int, tenant_id: int, user_id: int
+    db: AsyncSession, case_id: int, tenant_id: int, user_id: int, shared: bool = False,
 ) -> CopilotSession:
     """Create a new copilot session with an AI-generated contextual briefing."""
     # Build case context and generate a contextual welcome
@@ -331,7 +341,7 @@ async def _create_session_with_briefing(
     else:
         welcome_text = "Investigation session started. Ask me anything about this case."
 
-    return await _store_session(db, tenant_id, user_id, case_id, welcome_text, action)
+    return await _store_session(db, tenant_id, user_id, case_id, welcome_text, action, shared)
 
 
 async def _create_general_session_with_briefing(
@@ -361,6 +371,12 @@ async def _with_targets(db: AsyncSession, tenant_id: int, messages: List[Copilot
 async def _session_out(db: AsyncSession, tenant_id: int, session: CopilotSession) -> CopilotSessionSchema:
     out = CopilotSessionSchema.model_validate(session)
     await _with_targets(db, tenant_id, out.messages)
+    askers = {m.user_id for m in out.messages if m.user_id}
+    if askers:
+        names = {uid: name or email for uid, name, email in (await db.execute(
+            select(User.id, User.full_name, User.email).where(User.id.in_(askers)))).all()}
+        for m in out.messages:
+            m.user_name = names.get(m.user_id)
     return out
 
 
@@ -386,10 +402,12 @@ async def get_or_create_session(
     *,
     db: AsyncSession = Depends(deps.get_db),
     case_id: int,
+    private: bool = False,
     current_user: User = Depends(deps.get_current_active_user),
     tenant_id: int = Depends(deps.get_effective_tenant_id),
 ) -> Any:
-    """Get the active copilot session for a case, or create one."""
+    """Get the case's shared conversation (everyone in the organization sees it), or with `private` the
+    caller's own; either is created on first use."""
     # Verify case belongs to tenant
     result = await db.execute(
         select(Case).where(Case.id == case_id, Case.tenant_id == tenant_id)
@@ -397,21 +415,23 @@ async def get_or_create_session(
     if not result.scalars().first():
         raise HTTPException(status_code=404, detail="Case not found")
 
-    session = await _existing_session(db, tenant_id, current_user.id, case_id)
+    session = await _existing_session(db, tenant_id, current_user.id, case_id, not private)
     if not session:
-        session = await _create_session_with_briefing(db, case_id, tenant_id, current_user.id)
+        session = await _create_session_with_briefing(db, case_id, tenant_id, current_user.id, not private)
     return await _session_out(db, tenant_id, session)
 
 
-async def _drop_sessions(db: AsyncSession, tenant_id: int, user_id: int, case_id: Optional[int]) -> None:
-    """Delete the user's sessions for a case (or the general one).
+async def _drop_sessions(db: AsyncSession, tenant_id: int, user_id: int, case_id: Optional[int],
+                         shared: bool = False) -> None:
+    """Delete the user's private sessions for a case (or the general one), or the case's shared one.
 
     Bulk delete so the DB's ON DELETE CASCADE removes the messages; an ORM delete would try to
     null their session_id (the relationship has no cascade) and fail the NOT NULL constraint.
     """
     await db.execute(delete(CopilotSession).where(
         CopilotSession.case_id == case_id if case_id is not None else CopilotSession.case_id.is_(None),
-        CopilotSession.user_id == user_id,
+        CopilotSession.shared.is_(True) if shared else and_(
+            CopilotSession.user_id == user_id, CopilotSession.shared.is_(False)),
         CopilotSession.tenant_id == tenant_id,
     ))
 
@@ -433,10 +453,14 @@ async def restart_session(
     *,
     db: AsyncSession = Depends(deps.get_db),
     case_id: int,
+    private: bool = False,
     current_user: User = Depends(deps.get_current_active_user),
     tenant_id: int = Depends(deps.get_effective_tenant_id),
 ) -> Any:
-    """Create a new copilot session for a case, replacing the old one."""
+    """Create a new copilot session for a case, replacing the old one. The shared conversation is everyone's
+    record of the investigation, so only an admin clears it."""
+    if not private and _role(current_user) not in ("super_admin", "admin"):
+        raise HTTPException(status_code=403, detail="Only an admin can clear the shared conversation.")
     # Verify case belongs to tenant
     result = await db.execute(
         select(Case).where(Case.id == case_id, Case.tenant_id == tenant_id)
@@ -444,9 +468,9 @@ async def restart_session(
     if not result.scalars().first():
         raise HTTPException(status_code=404, detail="Case not found")
 
-    await _drop_sessions(db, tenant_id, current_user.id, case_id)
+    await _drop_sessions(db, tenant_id, current_user.id, case_id, not private)
 
-    session = await _create_session_with_briefing(db, case_id, tenant_id, current_user.id)
+    session = await _create_session_with_briefing(db, case_id, tenant_id, current_user.id, not private)
     return session
 
 
@@ -460,13 +484,46 @@ class _Turn:
     user_msg_id: int
     context: Dict[str, Any]
     history: List[Dict[str, str]]
+    tool_result: Optional[Dict[str, Any]] = None  # rows a tool fetched from an outside system for this message
+    proposal: Optional[Dict[str, Any]] = None     # a tool run that waits for the analyst's Confirm
 
     @property
     def general(self) -> bool:
         return self.case_id is None
 
 
-async def _open_turn(db: AsyncSession, chat_in: CopilotChatRequest, user_id: int, tenant_id: int) -> _Turn:
+async def _use_tool(db: AsyncSession, turn: "_Turn", tenant_id: int, user_id: int) -> None:
+    """If the organization connected systems for the copilot (services/copilot_tools.py): tell the model which
+    tools exist, and when the message asks for their data, run the one it picks and put the rows in the turn's
+    context, or, for a tool that takes a free-form query, leave it as a proposal for the analyst to confirm.
+    One tool a turn. The model is only asked for messages that look like a request for outside data."""
+    tool_list = copilot_tools.available(await copilot_tools.settings_for(db, tenant_id))
+    await db.commit()  # nothing held while the model picks
+    if not tool_list:
+        return
+    turn.context["tools"] = copilot_tools.describe(tool_list)
+    if not copilot_tools.wanted(turn.message, tool_list) or is_note_request(turn.message):
+        return
+    picked = await AIService(tenant_id=tenant_id).pick_tool(turn.message, tool_list, turn.context, turn.history[-4:-1])
+    tool = copilot_tools.find(tool_list, picked["tool"]) if picked else None
+    if tool is None:
+        return
+    try:
+        inputs = copilot_tools.clean_inputs(tool, picked["inputs"])
+    except ValueError as e:
+        turn.context["tool_result"] = turn.tool_result = {"ok": False, "tool": tool["name"], "inputs": {}, "error": str(e)}
+        return
+    if tool["confirm"]:
+        turn.proposal = {"type": "run_tool", "summary": f"Run the tool: {tool['name']}",
+                         "params": {"tool": tool["key"], **inputs}}
+        turn.context["tool_proposed"] = tool["name"]
+        return
+    turn.context["tool_result"] = turn.tool_result = await copilot_tools.run(
+        db, tenant_id=tenant_id, tool=tool, inputs=inputs, case_id=turn.case_id, user_id=user_id)
+
+
+async def _open_turn(db: AsyncSession, chat_in: CopilotChatRequest, user_id: int, tenant_id: int,
+                     can_lookup: bool = False) -> _Turn:
     """Checks, context and the stored user turn — everything before the model is called."""
     if not chat_in.session_id:
         raise HTTPException(status_code=400, detail="session_id is required")
@@ -477,9 +534,9 @@ async def _open_turn(db: AsyncSession, chat_in: CopilotChatRequest, user_id: int
         .where(
             CopilotSession.id == chat_in.session_id,
             CopilotSession.tenant_id == tenant_id,
-            # Scope to the caller — a session belongs to one user; without this a
+            # Scope to the caller: a private session belongs to one user; without this a
             # tenant peer could post into another user's session (IDOR).
-            CopilotSession.user_id == user_id,
+            _mine_or_shared(user_id),
         )
     )
     session = result.scalars().first()
@@ -503,6 +560,7 @@ async def _open_turn(db: AsyncSession, chat_in: CopilotChatRequest, user_id: int
         session_id=session.id,
         role="user",
         content=chat_in.message,
+        user_id=user_id,
     )
     db.add(user_msg)
     # Build message history for AI (before the commit: the user message isn't in session.messages yet)
@@ -511,7 +569,10 @@ async def _open_turn(db: AsyncSession, chat_in: CopilotChatRequest, user_id: int
     # Commit the user message and release the DB connection before the LLM calls (each up to
     # AI_TIMEOUT_SECONDS): holding it would let a few slow chats drain the pool. The next query reopens one.
     await db.commit()
-    return _Turn(session.id, case_id, chat_in.message, user_msg.id, context, history)
+    turn = _Turn(session.id, case_id, chat_in.message, user_msg.id, context, history)
+    if case_id is not None and can_lookup:
+        await _use_tool(db, turn, tenant_id, user_id)
+    return turn
 
 
 async def _drop_turn(db: AsyncSession, turn: _Turn) -> None:
@@ -627,6 +688,8 @@ async def _close_turn(db: AsyncSession, tenant_id: int, turn: _Turn, service: AI
     action = await resolve_action(service, general=general, message=message, history=history,
                                   context=turn.context, response_text=response_text)
 
+    if turn.proposal and not action:
+        action = turn.proposal
     if action and action.get("type") in _CASE_ACTIONS:
         target = await _target_case(db, tenant_id, turn.session_id, case_id, message)
         if target is not None:
@@ -654,6 +717,11 @@ async def _close_turn(db: AsyncSession, tenant_id: int, turn: _Turn, service: AI
     # action came from the user's own words): the card is the reply, so don't call that "no response".
     if action and (not display_text or display_text == NO_REPLY):
         display_text = action.get("summary") or "I've prepared an action below — confirm to run it."
+
+    if turn.tool_result:
+        # Where the answer's data came from, and its first rows: written by the application, not the model.
+        shown = copilot_tools.table(turn.tool_result)
+        display_text = shown if not display_text or display_text == NO_REPLY else f"{display_text}\n\n{shown}"
 
     # ---- proactive suggestions ----------------------------------------------
     suggestions = await _build_suggestions(db, tenant_id, case_id, message, action)
@@ -687,7 +755,7 @@ async def chat_copilot(
     With a `case_id` the copilot uses full single-case context; without one it
     runs in general mode against a tenant-level queue overview.
     """
-    turn = await _open_turn(db, chat_in, current_user.id, tenant_id)
+    turn = await _open_turn(db, chat_in, current_user.id, tenant_id, _role(current_user) in _CAN_ACT)
     service = AIService(tenant_id=tenant_id)
     try:
         response_text = await service.chat(turn.history, turn.context, general=turn.general, raise_errors=True)
@@ -762,7 +830,7 @@ async def chat_copilot_stream(
 ) -> StreamingResponse:
     """POST /chat with the reply streamed as Server-Sent Events (see _chat_events). Everything refused before
     the model is called (auth, session, case) is a plain HTTP error, exactly as on POST /chat."""
-    turn = await _open_turn(db, chat_in, current_user.id, tenant_id)
+    turn = await _open_turn(db, chat_in, current_user.id, tenant_id, _role(current_user) in _CAN_ACT)
     # X-Accel-Buffering: nginx would otherwise hold the events back until its buffer fills.
     return StreamingResponse(_chat_events(turn, tenant_id), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -855,11 +923,12 @@ async def _find_related_cases(
 
 
 async def _lock_message(db: AsyncSession, message_id: int, user_id: int, tenant_id: int) -> CopilotMessage:
-    """The caller's own message, row-locked until the next commit so two requests can't both act on its
-    proposal. Someone else's (or another tenant's) message is a 404."""
+    """A message of the caller's own session or of a shared one, row-locked until the next commit so two
+    requests (or two colleagues) can't both act on its proposal. Someone else's private (or another tenant's)
+    message is a 404."""
     msg = (await db.execute(
         select(CopilotMessage).join(CopilotSession).options(selectinload(CopilotMessage.session))
-        .where(CopilotMessage.id == message_id, CopilotSession.user_id == user_id,
+        .where(CopilotMessage.id == message_id, _mine_or_shared(user_id),
                CopilotSession.tenant_id == tenant_id)
         .with_for_update(of=CopilotMessage).execution_options(populate_existing=True)
     )).scalars().first()
@@ -922,6 +991,9 @@ def _apply_edits(action_type: str, params: Dict[str, Any], edits: Dict[str, Any]
     """The stored params with the analyst's edits over them. 422 for a key that isn't editable on this action
     or a value that doesn't validate — before anything is claimed, so the proposal stays confirmable."""
     allowed = _EDITABLE.get(action_type, {})
+    if action_type == "run_tool":
+        # The tool's own inputs (a query the analyst corrects); each is validated again when it runs.
+        allowed = {k: _text(4000) for k in params if k != "tool"}
     out = dict(params)
     for key, value in edits.items():
         if key not in allowed:
@@ -1068,20 +1140,57 @@ def _artifact_type(raw: Any) -> ArtifactType:
         return ArtifactType.OTHER
 
 
+_CAN_ACT = ("super_admin", "admin", "analyst")
+
+
+def _role(current_user: User) -> Optional[str]:
+    return resolve_active_role(
+        current_user.is_super_admin, getattr(current_user, "_active_tenant_id", None), current_user.memberships)
+
+
+async def _run_tool(db: AsyncSession, req: ActionExecuteRequest, user_id: int, tenant_id: int) -> ActionResult:
+    """A tool run the analyst confirmed: run it, and put the copilot's answer (with the rows) in the conversation
+    the card is in. ponytail: with a slow system and model this can outlast the card's claim (CLAIM_TTL); a second
+    Confirm then runs the same read again, which is harmless."""
+    p = req.params or {}
+    tool = copilot_tools.find(copilot_tools.available(await copilot_tools.settings_for(db, tenant_id)), p.get("tool"))
+    if tool is None:
+        raise HTTPException(status_code=404, detail="This tool is no longer available.")
+    try:
+        inputs = copilot_tools.clean_inputs(tool, p)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    session_id, question = None, tool["name"]
+    if req.message_id is not None:
+        session_id = (await db.execute(select(CopilotMessage.session_id).where(
+            CopilotMessage.id == req.message_id))).scalar()
+        question = (await db.execute(select(CopilotMessage.content).where(
+            CopilotMessage.session_id == session_id, CopilotMessage.role == "user",
+            CopilotMessage.id < req.message_id).order_by(CopilotMessage.id.desc()).limit(1))).scalar() or question
+    result = await copilot_tools.run(db, tenant_id=tenant_id, tool=tool, inputs=inputs, case_id=req.case_id, user_id=user_id)
+    if session_id is not None:
+        answer = await AIService(tenant_id=tenant_id).answer_from_tool(question, result) if result["ok"] else ""
+        db.add(CopilotMessage(session_id=session_id, role="assistant",
+                              content="\n\n".join(filter(None, [answer, copilot_tools.table(result)]))))
+        await db.commit()
+    if not result["ok"]:
+        return ActionResult(ok=False, message=f"The tool failed: {result['error']}", case_id=req.case_id)
+    return ActionResult(ok=True, message=f"The tool returned {result['total']} row(s).", case_id=req.case_id)
+
+
 async def _run_action(db: AsyncSession, req: ActionExecuteRequest, current_user: User, tenant_id: int) -> ActionResult:
     if req.type not in ACTION_TYPES:
         raise HTTPException(status_code=400, detail="Unknown action type.")
 
     if req.type in WRITE_ACTIONS:
-        role = resolve_active_role(
-            current_user.is_super_admin,
-            getattr(current_user, "_active_tenant_id", None),
-            current_user.memberships,
-        )
-        if role not in ("super_admin", "admin", "analyst"):
+        role = _role(current_user)
+        if role not in _CAN_ACT:
             raise HTTPException(status_code=403, detail="You don't have permission to perform this action.")
 
     p = req.params or {}
+
+    if req.type == "run_tool":
+        return await _run_tool(db, req, current_user.id, tenant_id)
 
     if req.type == "create_case":
         title = (p.get("title") or "").strip()
@@ -1216,3 +1325,33 @@ async def _run_action(db: AsyncSession, req: ActionExecuteRequest, current_user:
     msg = (f"Found {len(related)} related case(s)." if related
            else "No other cases share these indicators.")
     return ActionResult(ok=True, message=msg, related=related)
+
+
+# ---- copilot tools: the outside systems an organization connects (Settings > Copilot tools) -----------------
+
+@router.get("/tools")
+async def read_tools(db: AsyncSession = Depends(deps.get_db), current_user: User = Depends(deps.require_admin),
+                     tenant_id: int = Depends(deps.get_effective_tenant_id)) -> Any:
+    return copilot_tools.public(await copilot_tools.settings_for(db, tenant_id))
+
+
+@router.put("/tools")
+async def update_tools(body: Dict[str, Dict[str, Any]], db: AsyncSession = Depends(deps.get_db),
+                       current_user: User = Depends(deps.require_admin),
+                       tenant_id: int = Depends(deps.get_effective_tenant_id)) -> Any:
+    """Save the connections. A secret left empty keeps the stored one; no secret is ever returned."""
+    from app.models.tenant import Tenant
+    tenant = (await db.execute(select(Tenant).where(Tenant.id == tenant_id))).scalars().one()
+    before = copilot_tools.normalise(tenant.copilot_tools)
+    try:
+        cfg = copilot_tools.validate(body, before)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    tenant.copilot_tools = cfg
+    # the audit row names what changed, never a secret's value
+    changed = {f"{k}.{f}": ("changed" if f.endswith("_enc") else {"from": before[k][f], "to": v})
+               for k, c in cfg.items() for f, v in c.items() if before[k][f] != v}
+    await create_audit_log(db=db, entity_type="tenant", entity_id=tenant_id, action="copilot_tools_updated",
+                           tenant_id=tenant_id, user_id=current_user.id, changes=changed)
+    await db.commit()
+    return copilot_tools.public(cfg)

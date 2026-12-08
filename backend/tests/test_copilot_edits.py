@@ -89,7 +89,7 @@ def test_edits_are_applied_validated_and_stored(monkeypatch):
         # no edits: stored exactly as proposed, not marked edited
         assert (await confirm(untouched)).status_code == 200
         assert "edited" not in await stored(untouched)
-        read = (await c.get(f"/api/v1/copilot/sessions/{w.case}", headers=h)).json()["messages"]
+        read = (await c.get(f"/api/v1/copilot/sessions/{w.case}?private=true", headers=h)).json()["messages"]
         assert [m["action"]["edited"] for m in read] == [True, True, True, True, False]
     _world(body)
 
@@ -165,7 +165,7 @@ def test_stuck_running_claim_expires():
             {"action": {**NOTE, "state": "running", "claimed_at": old}},
             {"action": {**NOTE, "state": "running", "claimed_at": fresh}},
             {"action": {**NOTE, "state": "running", "claimed_at": old}}])
-        read = (await c.get(f"/api/v1/copilot/sessions/{w.case}", headers=h)).json()["messages"]
+        read = (await c.get(f"/api/v1/copilot/sessions/{w.case}?private=true", headers=h)).json()["messages"]
         assert [m["action"]["state"] for m in read] == [None, "running", None]  # the card stops showing "Working…"
 
         confirm = {"type": "x", "params": {}}

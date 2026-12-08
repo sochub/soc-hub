@@ -31,7 +31,7 @@ just the "what"). They double as a changelog of how the product was built.
 
 | Area | Documents |
 |---|---|
-| **Copilot** | [Global widget](copilot/A-global-widget-design.md) · [Actions (propose→confirm)](copilot/B-actions-design.md) |
+| **Copilot** | [Global widget](copilot/A-global-widget-design.md) · [Actions (propose→confirm)](copilot/B-actions-design.md) · [Tools (Splunk, Next-Gen SIEM, Databricks)](copilot/tools.md) |
 | **Playbooks** | [Design](playbooks/A-playbooks-design.md) · [Plan](playbooks/A-playbooks-plan.md) |
 | **SSO** | [Per-tenant SAML](sso/saml-design.md) · [Login methods and OIDC](sso/oidc.md) |
 | **Backlog** | [Index](backlog/README.md) — designed but unscheduled work |

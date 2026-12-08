@@ -15,6 +15,7 @@ import ReportBrandingSection from './ReportBrandingSection';
 import RootCausesSection from './RootCausesSection';
 import ChecklistsSection from './ChecklistsSection';
 import DeviceEvidenceSection from './DeviceEvidenceSection';
+import CopilotToolsSection from './CopilotToolsSection';
 
 const SEVERITY_LABEL: Record<string, string> = {
     critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'Info',
@@ -399,7 +400,7 @@ export default function Settings() {
 
     const toc: [string, string][] = [
         ['sso', 'Single sign-on'], ['mfa', 'Two-factor'], ['sessions', 'Session length'], ['mcp', 'AI clients'],
-        ['guests', 'Case guests'], ['sla', 'SLA policies'], ['artifact-types', 'Artifact types'], ['report-branding', 'Report branding'], ['closure-details', 'Closure details'], ['checklists', 'Checklists'], ['device-evidence', 'Device evidence'],
+        ['guests', 'Case guests'], ['sla', 'SLA policies'], ['artifact-types', 'Artifact types'], ['report-branding', 'Report branding'], ['closure-details', 'Closure details'], ['checklists', 'Checklists'], ['device-evidence', 'Device evidence'], ['copilot-tools', 'Copilot tools'],
     ];
 
     return (
@@ -563,6 +564,7 @@ export default function Settings() {
             {isAdmin && <div id="closure-details" className="scroll-mt-4"><RootCausesSection /></div>}
             {isAdmin && <div id="checklists" className="scroll-mt-4"><ChecklistsSection /></div>}
             {isAdmin && <div id="device-evidence" className="scroll-mt-4"><DeviceEvidenceSection /></div>}
+            {isAdmin && <div id="copilot-tools" className="scroll-mt-4"><CopilotToolsSection /></div>}
         </div>
     );
 }
