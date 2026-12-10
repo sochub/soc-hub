@@ -187,12 +187,16 @@ permissions, once). New messages from colleagues appear within a few seconds. Th
 the copilot header switches to a chat only you see; shared is the default. Only an admin can clear the shared
 conversation. The general copilot (outside a case) is always private.
 
+![Shared case chat: a colleague's question answered from Wazuh](images/copilot-tools.png)
+
 ### Tools for outside systems
 
 The copilot can answer from a SIEM or data lake: "what are the last 10 days of sign-ins for this user?". An admin
 connects Splunk, Wazuh, CrowdStrike Next-Gen SIEM or Databricks in Settings > Copilot; the copilot then finds and
 uses their tools in a case chat. A tool with plain inputs runs by itself, one that takes a query the copilot wrote
 waits for the analyst's Confirm. See [copilot tools](copilot/tools.md).
+
+![Run tool card: the query waits for Confirm](images/copilot-run-tool.png)
 
 ### Sources behind claims
 

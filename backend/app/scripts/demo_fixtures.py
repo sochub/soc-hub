@@ -25,9 +25,11 @@ from app.core.security import get_password_hash, issue_access_token
 from app.db.session import AsyncSessionLocal
 from app.main import app
 from app.models.case import Alert, Case, CaseLink, TimelineEvent
+from app.models.case_asset import CaseAsset
 from app.models.case_task import CaseTask
 from app.models.containment import ContainmentAction
 from app.models.copilot_session import CopilotMessage, CopilotSession
+from app.models.device_evidence import DeviceEvidence
 from app.models.membership import TenantMembership
 from app.models.notification import Notification
 from app.models.playbook import PlaybookTemplate
@@ -37,6 +39,7 @@ from app.models.ticket_connection import TicketConnection
 from app.models.user import User
 from app.models.workflow import Workflow
 from app.scripts import seed_incidents, seed_playbooks
+from app.services import copilot_tools
 
 # Fictional company and people, themed on Forrest Gump (no real company: "Bubba Gump" is a real chain).
 SLUG = "greenbow-demo"
@@ -290,6 +293,22 @@ async def new_features(c: httpx.AsyncClient, tid: int, hero_ids: list[int]) -> N
                              ("SLACK_WEBHOOK", "hooks.slack.com", "Fallback channel for paging")):
         await c.post("/api/v1/secrets/", json={"name": name, "value": "demo-placeholder", "allowed_hosts": [host],
                                                "description": note})
+    # AI settings (Settings > Copilot): what is normal at Greenbow, and the systems the copilot may ask.
+    for path, body in (
+            ("/api/v1/ai/profile", {"profile":
+                "Critical systems: SRV-ORDERS-01 (order database), the SHRIMP-BOAT-* navigation laptops.\n"
+                "Privileged accounts: forrest@greenbow.example, lt.dan@greenbow.example.\n"
+                "Known scanners: 192.0.2.0/28 (boat-yard vulnerability scanner, weekly on Sunday night).\n"
+                "Backups: nightly restore test on SRV-ORDERS-01 at 02:00.\n"
+                "Our domains: greenbow.example. Our ranges: 10.20.0.0/16."}),
+            ("/api/v1/copilot/tools", {
+                "wazuh": {"enabled": True, "host": "wazuh-indexer.greenbow.example", "port": 9200, "username": "soc-hub-read",
+                          "password": "demo-placeholder"},
+                "splunk": {"enabled": True, "host": "greenbow.splunkcloud.com", "port": 8089, "signin_search": "tag=authentication",
+                           "token": "demo-placeholder"}})):
+        r = await c.put(path, json=body)
+        if r.status_code >= 300:
+            print(f"{path}: {r.status_code} {r.text[:200]}")  # stdout is stderr here
     rules = [("Okta: Forrest's cross-country runs", [{"field": "source", "op": "equals", "value": "okta"},
                                                       {"field": "title", "op": "contains", "value": "impossible travel"}],
               "He really is running across the country.", 14, 30),
@@ -353,22 +372,80 @@ async def new_features(c: httpx.AsyncClient, tid: int, hero_ids: list[int]) -> N
         on_case = CopilotSession(tenant_id=tid, user_id=me, case_id=main, shared=True)
         db.add_all([general, on_case])
         await db.flush()
-        for sess, role, content, action, ago in (
+        # What a Wazuh lookup returns, as the copilot shows it under its answer (the demo runs no tool).
+        day = lambda d, hm: (now - timedelta(days=d)).strftime(f"%Y-%m-%dT{hm}:00Z")  # noqa: E731
+        signins = copilot_tools.table({
+            "ok": True, "tool": "Wazuh: sign-ins of a user", "inputs": {"user": "capt.bubba", "days": 10}, "total": 5, "truncated": False,
+            "rows": [{"timestamp": day(d, hm), "data.srcip": ip, "rule.description": what, "rule.level": level, "agent.name": "SHRIMP-BOAT-01"}
+                     for d, hm, ip, what, level in (
+                         (1, "06:12", "10.20.1.42", "Windows logon success.", 3),
+                         (2, "22:41", "203.0.113.77", "Windows logon success.", 3),
+                         (2, "22:03", "203.0.113.77", "Logon failure: unknown user or bad password.", 5),
+                         (2, "22:02", "203.0.113.77", "Logon failure: unknown user or bad password.", 5),
+                         (6, "05:58", "10.20.1.42", "Windows logon success.", 3))]})
+        for sess, role, content, action, ago, asker in (
                 (general, "assistant", f"**Morning, Forrest.** Three phishing cases (#{hero_ids[0]}, #{hero_ids[1]} and "
-                 f"#{main}) share `update-portal.example`, so they are probably one campaign.", None, 40),
-                (general, "user", "Which of the phishing cases needs me first?", None, 38),
+                 f"#{main}) share `update-portal.example`, so they are probably one campaign.", None, 40, None),
+                (general, "user", "Which of the phishing cases needs me first?", None, 38, me),
                 (general, "assistant", f"**#{main}**: it is still in progress, with an active host containment on "
                  f"SHRIMP-BOAT-01 and a password reset waiting in Jira. #{hero_ids[0]} and #{hero_ids[1]} are already "
-                 "resolved.", None, 37),
-                (on_case, "user", "What do we know about the beacon on SHRIMP-BOAT-01?", None, 20),
+                 "resolved.", None, 37, None),
+                (on_case, "user", "What do we know about the beacon on SHRIMP-BOAT-01?", None, 20, me),
                 (on_case, "assistant", "The proxy log in the activity feed shows `GET https://update-portal.example/c2` "
-                 "every 60 seconds until the host was contained. `update-portal.example` is not on this case yet.", None, 19),
-                (on_case, "user", "Add it as an artifact.", None, 18),
+                 "every 60 seconds until the host was contained. `update-portal.example` is not on this case yet.", None, 19, None),
+                (on_case, "user", "Add it as an artifact.", None, 18, me),
                 (on_case, "assistant", "Here is the artifact. Nothing is written until you confirm.",
                  {"type": "add_artifact", "summary": "Add the C2 domain seen in the proxy log",
-                  "params": {"value": "update-portal.example", "artifact_type": "domain"}}, 17)):
-            db.add(CopilotMessage(session_id=sess.id, role=role, content=content, action=action,
+                  "params": {"value": "update-portal.example", "artifact_type": "domain"}}, 17, None),
+                # The chat is shared: Jenny asks next, and the copilot answers from the connected Wazuh.
+                (on_case, "user", "What are the last 10 days of sign-ins for capt.bubba in Wazuh?", None, 9, jenny),
+                (on_case, "assistant", "**capt.bubba** signed in to SHRIMP-BOAT-01 three times in the last 10 days. Two are from the "
+                 "dock network (`10.20.1.42`). The third is from `203.0.113.77`, an outside address, after two failed attempts from "
+                 "the same address a few minutes earlier.\n\n" + signins, None, 8, None),
+                (on_case, "user", "Search Wazuh for any other host that talked to update-portal.example.", None, 5, jenny),
+                (on_case, "assistant", "Here is the search. Nothing runs until you confirm.",
+                 {"type": "run_tool", "summary": "Run the tool: Wazuh: search alerts",
+                  "params": {"tool": "wazuh_search", "query": "data.url:*update-portal.example* AND NOT agent.name:SHRIMP-BOAT-01",
+                             "days": 10}}, 4, None)):
+            db.add(CopilotMessage(session_id=sess.id, role=role, content=content, action=action, user_id=asker,
                                   created_at=now - timedelta(minutes=ago)))
+        # Device evidence as the Wazuh template stores it for the compromised laptop (no Wazuh behind the demo).
+        boat = (await db.execute(select(CaseAsset).where(CaseAsset.case_id == main, CaseAsset.name == "SHRIMP-BOAT-01"))).scalars().first()
+        if boat:
+            db.add(DeviceEvidence(
+                tenant_id=tid, case_id=main, asset_id=boat.id, tool="Wazuh", status="ok", trigger="triage",
+                detail="as the agent last reported it; Wazuh does not say here whether the agent is connected now",
+                device={"id": "012", "hostname": "SHRIMP-BOAT-01", "os": "windows", "os_version": "Microsoft Windows 11 Pro 10.0.26100",
+                        "last_seen": None, "user": None, "ip": "192.0.2.45", "serial": None, "healthy": None, "online": None},
+                queries=["agent record", "open vulnerabilities", "network ports", "running processes", "local users"],
+                sections=[
+                    {"title": "Open vulnerabilities", "truncated": True, "rows": [
+                        {"id": cve, "severity": sev, "base": score, "name": pkg, "version": ver, "condition": cond,
+                         "published_at": day(pub, "00:00"), "detected_at": day(3, "04:10")}
+                        for cve, sev, score, pkg, ver, cond, pub in (
+                            ("CVE-2026-21004", "Critical", 9.8, "Microsoft Office", "16.0.17928", "Package less than 16.0.18129", 40),
+                            ("CVE-2026-30117", "High", 8.8, "Google Chrome", "141.0.7390.54", "Package less than 142.0.7444.60", 21),
+                            ("CVE-2026-18840", "High", 7.8, "7-Zip", "24.08", "Package less than 25.01", 63),
+                            ("CVE-2026-27731", "Medium", 6.5, "OpenVPN", "2.6.12", "Package less than 2.6.15", 30))]},
+                    {"title": "Network ports", "truncated": False, "rows": [
+                        {"transport": t, "state": st, "source_ip": sip, "source_port": sp, "destination_ip": dip, "destination_port": dp,
+                         "name": proc, "pid": pid}
+                        for t, st, sip, sp, dip, dp, proc, pid in (
+                            ("tcp", "established", "192.0.2.45", 50122, "203.0.113.77", 443, "updater.exe", 6120),
+                            ("tcp", "listening", "0.0.0.0", 3389, "0.0.0.0", 0, "svchost.exe", 1188),
+                            ("tcp", "listening", "0.0.0.0", 445, "0.0.0.0", 0, "System", 4))]},
+                    {"title": "Running processes", "truncated": False, "rows": [
+                        {"start": day(2, hm), "process_pid": pid, "name": name, "command_line": cmd, "args": None, "process_parent_pid": ppid}
+                        for hm, pid, name, cmd, ppid in (
+                            ("22:47", 6120, "updater.exe", "C:\\Users\\capt.bubba\\AppData\\Roaming\\updater.exe -s", 5544),
+                            ("22:46", 5544, "powershell.exe", "powershell.exe -NoP -W Hidden -enc SQBFAFgA...", 4980),
+                            ("22:44", 4980, "WINWORD.EXE", "\"C:\\Program Files\\Microsoft Office\\WINWORD.EXE\" insurance-renewal.docm", 1340))]},
+                    {"title": "Local users", "truncated": False, "rows": [
+                        {"name": n, "id": uid, "groups": g, "shell": None, "home": h, "login_status": ls,
+                         "user_password_status": "active", "last_change": day(ch, "00:00")}
+                        for n, uid, g, h, ls, ch in (
+                            ("capt.bubba", "1001", "Users", "C:\\Users\\capt.bubba", True, 2),
+                            ("Administrator", "500", "Administrators", "C:\\Users\\Administrator", False, 190))]}]))
         global COPILOT_CASE
         COPILOT_CASE = main
         await db.commit()
@@ -387,10 +464,12 @@ async def capture(c: httpx.AsyncClient, case_ids: list[int]) -> dict:
               "/ai/info", "/enrichment/config", "/audit-logs", "/audit-logs/facets", "/tenants/current/report-branding",
               "/tenants/current/security", "/tenants/current/guests", "/openapi.json",
               "/suppressions/", "/secrets/", "/ticketing/connection", "/ticketing/status", "/containment/policy", "/containment/actions",
-              "/portfolio/", "/stats/team-insights", "/stats/analyst-workload"]  # workload: default range (this week)
+              "/portfolio/", "/stats/team-insights", "/stats/analyst-workload",
+              "/ai/profile", "/cases/checklists", "/copilot/tools", "/device-evidence/settings"]  # workload: default range (this week)
     per_case = ["/cases/{id}", "/artifacts/case/{id}", "/cases/{id}/tasks", "/cases/{id}/events", "/cases/{id}/assets",
                 "/cases/{id}/attachments", "/cases/{id}/follow", "/cases/{id}/report", "/audit-logs/case/{id}",
-                "/cases/{id}/report/charts/lifecycle.svg", "/cases/{id}/report/charts/timeline.svg", "/cases/{id}/ticket"]
+                "/cases/{id}/report/charts/lifecycle.svg", "/cases/{id}/report/charts/timeline.svg", "/cases/{id}/ticket",
+                "/device-evidence/cases/{id}"]
     out = {}
     paths = static + [p.format(id=i) for i in case_ids for p in per_case] + ["/copilot/sessions/general"]
     if COPILOT_CASE:
