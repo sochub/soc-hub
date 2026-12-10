@@ -5,7 +5,7 @@ asyncpg==0.32.0
 pydantic-settings==2.16.3
 alembic==1.20.1
 PyJWT==2.15.1
-cryptography==50.0.2
+cryptography==51.0.0
 passlib[argon2]==1.9.5
 httpx==0.29.0
 mcp==2.3.0
