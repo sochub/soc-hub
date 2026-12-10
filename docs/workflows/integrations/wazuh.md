@@ -57,6 +57,8 @@ Started by **Pull device evidence** on a host or IP asset of a case, and by AI t
    `wazuh-states-inventory-ports-*`, `-processes-*` and `-users-*`. Up to 50 rows per section; a section says when
    there are more.
 
+![Device evidence from Wazuh on a case asset](../../images/device-evidence.png)
+
 What to know:
 
 - It is the **last reported state**: the agent's inventory scan runs hourly by default. The workflow does not know

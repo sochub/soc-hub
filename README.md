@@ -31,6 +31,8 @@ infrastructure) and proposes actions you explicitly approve.
 - 🤖 **Investigation Copilot**: a global, context-aware assistant.
   - It runs on a local LLM (Ollama) by default, or on the AI provider you configure per organization.
   - It **proposes actions** that you confirm before anything is written.
+  - On a case, the chat is **shared by the team**: everyone sees each question, who asked it and the answer. A private chat is one click away.
+  - It can **ask your SIEM**: connect Splunk, Wazuh, CrowdStrike Next-Gen SIEM or Databricks and it answers from the rows. A query it writes runs only after you confirm it.
 - 🧠 **AI triage**: every new case gets a suggested severity, tags, playbook, related cases and next steps.
 - 🗂️ **One Activity feed per case**: the incident glance, investigation events, notes and system changes in one story.
   - **Artifacts & assets** in one tab, and a per-case **network graph**.
@@ -174,6 +176,10 @@ dismisses the alert or opens a case.
 <td width="50%"><img src="docs/images/copilot-case.png" alt="Copilot on a case" /></td>
 <td width="50%"><img src="docs/images/copilot-action-card.png" alt="Copilot action card with confirm/cancel" /></td>
 </tr>
+<tr>
+<td width="50%"><img src="docs/images/copilot-tools.png" alt="Shared case chat: the copilot answers a colleague's question from Wazuh, with the rows under the answer" /></td>
+<td width="50%"><img src="docs/images/copilot-run-tool.png" alt="Run tool card: a query the copilot wrote, waiting for Confirm" /></td>
+</tr>
 </table>
 
 ### 📋 Playbooks & tasks
@@ -219,6 +225,16 @@ A task can link a workflow. On the case, **Run** starts it, and the workflow rec
 **Integrations: AI provider and threat intelligence**
 
 <img src="docs/images/integrations.png" alt="Integrations: AI provider and threat intel" width="820" />
+
+**Copilot settings: organization profile, investigation checklists and the systems the copilot can query**
+
+<img src="docs/images/settings-copilot.png" alt="Settings: Copilot, organization profile" width="820" />
+
+<img src="docs/images/settings-copilot-tools.png" alt="Settings: Copilot tools, Splunk connected" width="820" />
+
+**Device evidence: what an endpoint tool or Wazuh knows about a case's host**
+
+<img src="docs/images/device-evidence.png" alt="Device evidence from Wazuh on a case asset" width="820" />
 
 **Workflow secrets**
 

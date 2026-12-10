@@ -10,6 +10,8 @@ not a SIEM), so the copilot fetches them when asked and answers from the rows.
 The tools of every connected system are then available in every case chat; nothing else to install. Secrets are
 stored encrypted and never shown again.
 
+![Settings > Copilot > Copilot tools: Splunk connected](../images/settings-copilot-tools.png)
+
 | System | Tool | Runs by itself |
 |---|---|---|
 | Splunk | Sign-ins of a user (`tag=authentication user="<user>"`, last N days) | yes |
@@ -41,6 +43,10 @@ turned off. An indexer on a private address also needs the host in the organizat
    copilot answers. Under the answer the application adds which tool the data came from and the first rows.
 4. **A free-form query**: nothing runs. The chat shows a **Run tool** card with the query; the analyst can edit
    it, and on Confirm it runs and the answer is posted in the chat.
+
+| A lookup that ran by itself | A query waiting for Confirm |
+|---|---|
+| ![The answer with the tool's rows under it](../images/copilot-tools.png) | ![Run tool card](../images/copilot-run-tool.png) |
 
 Only analysts and admins make tools run; a viewer's question is answered from the case alone. In the shared case
 chat everyone sees the question, the card and the answer. Every run is in the audit log (`copilot_tool` / `run`)
