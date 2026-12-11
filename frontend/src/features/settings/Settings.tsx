@@ -14,7 +14,6 @@ import ArtifactTypesSection from './ArtifactTypesSection';
 import ReportBrandingSection from './ReportBrandingSection';
 import RootCausesSection from './RootCausesSection';
 import DeviceEvidenceSection from './DeviceEvidenceSection';
-import PretriageSection from './PretriageSection';
 
 const SEVERITY_LABEL: Record<string, string> = {
     critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'Info',
@@ -562,7 +561,6 @@ export default function Settings() {
             {isAdmin && <div id="report-branding" className="scroll-mt-4"><ReportBrandingSection /></div>}
             {isAdmin && <div id="closure-details" className="scroll-mt-4"><RootCausesSection /></div>}
             {isAdmin && <div id="device-evidence" className="scroll-mt-4"><DeviceEvidenceSection /></div>}
-            {isAdmin && <div id="alert-pretriage" className="scroll-mt-4"><PretriageSection /></div>}
         </div>
     );
 }

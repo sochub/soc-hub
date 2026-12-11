@@ -9,7 +9,7 @@ interface Settings {
     stats: { scored: number; promoted: number; dismissed: number; would_promote: number; would_dismiss: number; reopened: number; promoted_false_positive: number };
     guardrails: { min_dismissed: number; min_dismiss_days: number; history_days: number; model_alone_cap: number };
 }
-const input = 'mt-1 w-full h-8 px-2 text-sm border border-line-strong bg-panel focus:outline-hidden focus:border-accent';
+const input = 'mt-1 block h-8 px-2 text-sm border border-line-strong bg-panel focus:outline-hidden focus:border-accent';
 const MODES: [Settings['mode'], string, string][] = [
     ['off', 'Off', 'Alerts wait for a person, as they arrive.'],
     ['score', 'Score only', 'Every alert gets a priority, a verdict and the reasons. Nothing is promoted or dismissed; each alert says what would have happened.'],
@@ -30,10 +30,13 @@ export default function PretriageSection() {
     if (!s) return null;
     const g = s.guardrails, st = s.stats;
     const level = (key: 'promote_at' | 'dismiss_at', min: number, label: string) => (
-        <label className="text-xs text-fg-2">{label}
-            <input type="number" min={min} max={100} placeholder="never" className={input} value={s[key] ?? ''} disabled={s.mode !== 'act'}
+        <div>
+            <label htmlFor={`pretriage-${key}`} className="block text-xs font-medium text-fg-2">{label}</label>
+            <input id={`pretriage-${key}`} type="number" min={min} max={100} placeholder="never" aria-describedby={`pretriage-${key}-help`}
+                className={`${input} w-28`} value={s[key] ?? ''} disabled={s.mode !== 'act'}
                 onChange={(e) => setDraft({ ...s, [key]: e.target.value === '' ? null : Number(e.target.value) })} />
-        </label>
+            <p id={`pretriage-${key}-help`} className="mt-1 text-xs text-fg-3">{min} to 100. Empty means never.</p>
+        </div>
     );
     return (
         <section className="rounded-md border border-line bg-surface p-5">
@@ -53,10 +56,11 @@ export default function PretriageSection() {
                     </label>
                 ))}
             </fieldset>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 max-w-xl">
-                {level('promote_at', 50, 'Promote to a case at confidence (50-100; empty = never)')}
-                {level('dismiss_at', 80, 'Dismiss at confidence (80-100; empty = never)')}
+            <div className="mt-4 flex flex-wrap gap-x-10 gap-y-3">
+                {level('promote_at', 50, 'Promote to a case at confidence')}
+                {level('dismiss_at', 80, 'Dismiss at confidence')}
             </div>
+            {s.mode !== 'act' && <p className="mt-2 text-xs text-fg-3">Choose "Score and act" to set these.</p>}
             <ul className="mt-3 list-disc pl-5 text-xs text-fg-2 space-y-1">
                 <li>The model alone never reaches more than {g.model_alone_cap}: higher confidence needs your IOC list, an open case or what people decided before.</li>
                 <li>Promoted alerts of one kind share one case for 24 hours, or join the open case they match.</li>

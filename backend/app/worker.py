@@ -63,6 +63,7 @@ import app.tasks.email_intake  # noqa: E402,F401
 import app.tasks.escalations  # noqa: E402,F401
 import app.tasks.retention  # noqa: E402,F401
 import app.tasks.briefs  # noqa: E402,F401
+import app.tasks.pretriage  # noqa: E402,F401
 
 # Beat schedule: run exactly one beat process per deployment (see the queue note above).
 # Beat's schedule file can live on tmpfs (read-only containers), so a restart forgets when an interval entry

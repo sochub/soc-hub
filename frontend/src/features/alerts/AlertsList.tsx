@@ -33,7 +33,7 @@ interface Alert {
     pretriage?: Pretriage | null;
     created_at: string;
 }
-/** What alert pre-triage made of the alert (Settings → Alert pre-triage). */
+/** What alert pre-triage made of the alert (Settings → Copilot → Alert pre-triage). */
 interface Pretriage {
     verdict: 'malicious' | 'suspicious' | 'benign' | null;
     confidence: number;

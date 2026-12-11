@@ -413,7 +413,7 @@ range; source and severity filters; every counter, row and chart point opens the
 
 ### Alert pre-triage (optional)
 
-Off by default. **Settings → Alert pre-triage** rates every incoming alert before a person looks at it: a
+Off by default. **Settings → Copilot → Alert pre-triage** rates every incoming alert before a person looks at it: a
 priority to sort the queue by, a verdict, a confidence and the reasons. It reads your own alert history first (a
 kind of alert never seen, a host new for it, a spike, an indicator on your IOC list or on an open case, what
 people did with alerts like it) and asks the AI model only when that does not settle it. At the confidences an

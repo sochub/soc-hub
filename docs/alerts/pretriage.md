@@ -1,6 +1,6 @@
 # Alert pre-triage
 
-Optional, per organization, **off by default** (**Settings → Alert pre-triage**, admins). When on, every
+Optional, per organization, **off by default** (**Settings → Copilot → Alert pre-triage**, admins). When on, every
 incoming alert is rated before a person looks at it: a **priority** (0-100) to sort the queue by, a **verdict**
 (`malicious`, `suspicious`, `benign`), a **confidence** (0-100) and the reasons, in plain words. At the
 confidences you set, alerts are promoted into a case or dismissed without waiting for anyone.
@@ -76,7 +76,7 @@ Pre-triage never acts on a reopened alert again.
 
 - **Alerts** shows the priority and verdict per alert once scoring is on, sorts by priority, and filters by
   *Handled by pre-triage*. An expanded alert lists the reasons and what was done or would have been done.
-- **Settings → Alert pre-triage** shows the last 30 days: scored, promoted (and how many of those cases were
+- **Settings → Copilot → Alert pre-triage** shows the last 30 days: scored, promoted (and how many of those cases were
   closed as false positive), dismissed (and how many a person reopened), and in *Score only*, what it would
   have done.
 - [pretriage-evaluation.md](pretriage-evaluation.md) measures the scoring and a model offline.

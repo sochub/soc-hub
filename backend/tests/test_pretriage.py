@@ -87,6 +87,13 @@ def test_normalise_rejects_unsafe_settings():
         {"mode": "act", "promote_at": None, "dismiss_at": None, "enabled_at": None}
 
 
+def test_every_scheduled_task_is_registered():
+    """A beat entry whose module the worker never imports fails every minute with KeyError, and only in the logs."""
+    from app.worker import celery_app
+    missing = [e["task"] for e in celery_app.conf.beat_schedule.values() if e["task"] not in celery_app.tasks]
+    assert not missing, missing
+
+
 class _Model:
     def __init__(self, verdict="malicious", busy=False):
         self.calls, self.verdict, self.busy = [], verdict, busy
