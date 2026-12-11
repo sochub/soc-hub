@@ -1,7 +1,7 @@
 import json
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, List, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import TypeAdapter, ValidationError
@@ -19,7 +19,7 @@ from app.models.user import User
 from app.models.webhook import Webhook
 from app.schemas import case as case_schema
 from app.schemas.suppression import FIELD_RE, Conditions
-from app.services import alert_service, email_intake, suppression_service
+from app.services import alert_dashboard, alert_service, email_intake, pretriage, suppression_service
 from app.workflows.events import emit_event
 
 router = APIRouter()
@@ -111,7 +111,11 @@ async def read_alerts(
         '"value": "test"}]. Fields and ops are those of suppression rules; matching ignores case.')),
     received_from: Optional[datetime] = Query(None, description="Received by sochub at or after this instant."),
     received_before: Optional[datetime] = Query(None, description="Received by sochub before this instant."),
-    sort: str = Query("-created_at", pattern="^(-?created_at|-?severity)$"),
+    sort: str = Query("-created_at", pattern="^(-?created_at|-?severity|-?priority)$"),
+    pretriage_action: Optional[str] = Query(None, pattern="^(promoted|dismissed|any)$", description=(
+        "Only alerts that alert pre-triage promoted or dismissed by itself.")),
+    kind: Optional[str] = Query(None, max_length=300, description="One kind of alert, as the dashboard groups them."),
+    device: Optional[str] = Query(None, max_length=200, description="Alerts about this host."),
     current_user: User = Depends(deps.get_current_active_user),
     tenant_id: int = Depends(deps.get_effective_tenant_id),
 ) -> Any:
@@ -129,6 +133,13 @@ async def read_alerts(
         q = q.where(Alert.created_at < received_before)
     if where:
         q = await alert_service.apply_conditions(db, q, _parse_conditions(where))
+    if kind:
+        q = q.where(alert_dashboard.kind_clause(kind))
+    if device:
+        q = q.where(alert_dashboard.device_clause(device))
+    if pretriage_action:
+        acted = Alert.pretriage["action"].as_string()
+        q = q.where(acted.isnot(None) if pretriage_action == "any" else acted == pretriage_action)
     total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar_one()
     response.headers["X-Total-Count"] = str(total)
     result = await db.execute(q.order_by(alert_service.SORTS[sort], Alert.id.desc()).offset(skip).limit(limit))
@@ -144,6 +155,28 @@ def _parse_conditions(raw: str) -> list:
     if len(conds) > alert_service.MAX_LIST_CONDITIONS:
         raise HTTPException(status_code=422, detail=f"At most {alert_service.MAX_LIST_CONDITIONS} conditions")
     return [c.model_dump() for c in conds]
+
+
+@router.get("/dashboard")
+async def alerts_dashboard(
+    db: AsyncSession = Depends(deps.get_db),
+    received_from: Optional[datetime] = Query(None, description="Start of the period. Default: 24 hours before its end."),
+    received_before: Optional[datetime] = Query(None, description="End of the period. Default: now."),
+    source: Optional[str] = None,
+    severity: Optional[str] = None,
+    current_user: User = Depends(deps.get_current_active_user),
+    tenant_id: int = Depends(deps.get_effective_tenant_id),
+) -> Any:
+    """Alerts received in a period: counters (and the period before, to compare), volume by hour or day, the most
+    frequent kinds of alert, the devices with the most alerts, sources, severities, suppression rules that
+    matched, and the pending backlog by age. Counted over every matching alert of the organization."""
+    def aware(dt: datetime) -> datetime:
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    hi = aware(received_before) if received_before else datetime.now(timezone.utc)
+    lo = aware(received_from) if received_from else hi - timedelta(hours=24)
+    if not timedelta(0) < hi - lo <= alert_dashboard.MAX_SPAN:
+        raise HTTPException(status_code=422, detail="The period must end after it starts and cover at most 366 days")
+    return await alert_dashboard.dashboard(db, tenant_id, lo, hi, source=source, severity=severity)
 
 
 @router.get("/fields")
@@ -299,6 +332,24 @@ async def promote_alert_to_case(
     await email_intake.copy_email_evidence(alert=alert, case_id=case.id, user_id=current_user.id)
     await db.refresh(alert)
     return alert
+
+@router.post("/{alert_id}/reopen", response_model=case_schema.Alert)
+async def reopen_alert(
+    *,
+    db: AsyncSession = Depends(deps.get_db),
+    alert_id: int,
+    current_user: User = Depends(deps.require_analyst_or_above),
+    tenant_id: int = Depends(deps.get_effective_tenant_id),
+) -> Any:
+    """Put a dismissed alert back in the queue as pending. Alert pre-triage never acts on it again."""
+    alert = await _get_alert(db, alert_id, tenant_id)
+    if alert.status != "dismissed":
+        raise HTTPException(status_code=409, detail=f"Only a dismissed alert can be reopened; this one is {alert.status}")
+    await pretriage.reopen(db, alert=alert, user_id=current_user.id)
+    await db.commit()
+    await db.refresh(alert)
+    return alert
+
 
 @router.post("/{alert_id}/dismiss", response_model=case_schema.Alert)
 async def dismiss_alert(

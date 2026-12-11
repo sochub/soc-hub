@@ -63,6 +63,7 @@ import app.tasks.email_intake  # noqa: E402,F401
 import app.tasks.escalations  # noqa: E402,F401
 import app.tasks.retention  # noqa: E402,F401
 import app.tasks.briefs  # noqa: E402,F401
+import app.tasks.pretriage  # noqa: E402,F401
 
 # Beat schedule: run exactly one beat process per deployment (see the queue note above).
 # Beat's schedule file can live on tmpfs (read-only containers), so a restart forgets when an interval entry
@@ -116,6 +117,10 @@ celery_app.conf.beat_schedule = {
     "fetch-briefs": {
         "task": "app.tasks.briefs.fetch_briefs_task",
         "schedule": crontab(minute="5,35"),  # every 30 minutes; does nothing until an organization turns briefs on
+    },
+    "alert-pretriage": {
+        "task": "app.tasks.pretriage.sweep_task",
+        "schedule": 60.0,  # stamps new alerts with their kind and device; scores them where pre-triage is on
     },
     "purge-alerts": {
         "task": "app.tasks.retention.purge_alerts_task",

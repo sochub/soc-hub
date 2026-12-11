@@ -402,6 +402,26 @@ an hour, promotes it into a high case grouped by user with a note saying what ha
 alert. Use one of them instead of *Identity alerts: group by user into a case* for the same sources. Someone who
 controls the user's mailbox or Slack can answer *It was me*, so keep it for low-to-medium alerts.
 
+### Alerts dashboard
+
+**Alerts → Dashboard** answers the shift's first questions over every alert of the period, not just a loaded
+page: how many arrived and whether that is more than the period before, how many still wait and how old the
+oldest are, which kinds of alert fire most, which devices raise the most alerts (or the most high and critical
+ones), which sources and suppression rules account for the volume. Last hour, 24 hours, 7 days or a custom
+range; source and severity filters; every counter, row and chart point opens the Alerts list filtered to it. See
+[alerts/dashboard.md](alerts/dashboard.md).
+
+### Alert pre-triage (optional)
+
+Off by default. **Settings → Copilot → Alert pre-triage** rates every incoming alert before a person looks at it: a
+priority to sort the queue by, a verdict, a confidence and the reasons. It reads your own alert history first (a
+kind of alert never seen, a host new for it, a spike, an indicator on your IOC list or on an open case, what
+people did with alerts like it) and asks the AI model only when that does not settle it. At the confidences an
+admin sets, alerts are **promoted** into a case (one case per kind of alert, or the open case they match) or
+**dismissed**, and a dismissed alert can be **reopened**. Dismissal only repeats what people already decided on
+several days, and never touches a high or critical alert. *Score only* shows what it would do without doing it.
+See [alerts/pretriage.md](alerts/pretriage.md) and [its evaluation](alerts/pretriage-evaluation.md).
+
 ### Filtering alerts by field
 
 **Field filters** on the Alerts page narrows the list by any field your integration sends, such as the agent,
