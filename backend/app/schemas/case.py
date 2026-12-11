@@ -85,6 +85,10 @@ class Alert(AlertBase):
     case_id: Optional[int] = None
     dismiss_reason: Optional[str] = None
     suppression_rule_id: Optional[int] = None
+    fingerprint: Optional[str] = None  # the kind of alert: source and title without what changes between firings
+    device: Optional[str] = None  # the host the alert is about, when it names one
+    priority: Optional[int] = None
+    pretriage: Optional[dict] = None
     created_at: datetime
 
     class Config:

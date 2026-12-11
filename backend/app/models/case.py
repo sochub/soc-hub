@@ -89,6 +89,9 @@ class Alert(Base):
         # Webhook ingest is idempotent on this key (see alerts.ingest_alert).
         UniqueConstraint("tenant_id", "source", "external_id", name="uq_alerts_tenant_source_external"),
         Index("ix_alerts_tenant_created_at", "tenant_id", "created_at"),  # retention purge, received-time filters
+        Index("ix_alerts_tenant_fingerprint", "tenant_id", "fingerprint"),  # pre-triage history lookups
+        Index("ix_alerts_tenant_priority", "tenant_id", "priority"),  # sort by priority
+        Index("ix_alerts_tenant_device", "tenant_id", "device"),  # dashboard: top devices
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -102,6 +105,14 @@ class Alert(Base):
     owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     # Set when a suppression rule dismissed the alert at ingest.
     suppression_rule_id = Column(Integer, ForeignKey("suppression_rules.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    # Stamped by the minute sweep (app.tasks.pretriage) for every organization: what kind of alert this is and
+    # the host it is about. The dashboard groups by them; pre-triage reads its history by fingerprint.
+    fingerprint = Column(String(300), nullable=True)  # source + title with the variable parts replaced
+    device = Column(String(200), nullable=True)  # lower case; NULL = the alert names no host
+    # Alert pre-triage (app.services.pretriage), NULL until an organization turns it on.
+    priority = Column(Integer, nullable=True)  # 0-100; NULL = not scored
+    pretriage = Column(JSON, nullable=True)  # verdict, confidence, reasons, signals, proposed/taken action
 
     case_id = Column(Integer, ForeignKey("cases.id"), nullable=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False, index=True)

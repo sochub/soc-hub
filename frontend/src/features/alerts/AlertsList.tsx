@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, X, CheckCircle, BellOff, ListFilter } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, X, CheckCircle, BellOff, ListFilter, RotateCcw } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import PromoteAlertModal from './PromoteAlertModal';
 import { AlertRuns } from '../automations/CaseAutomation';
@@ -28,7 +28,43 @@ interface Alert {
     owner_id: number | null;
     case_id: number | null;
     suppression_rule_id?: number | null;
+    dismiss_reason?: string | null;
+    priority?: number | null;
+    pretriage?: Pretriage | null;
     created_at: string;
+}
+/** What alert pre-triage made of the alert (Settings → Alert pre-triage). */
+interface Pretriage {
+    verdict: 'malicious' | 'suspicious' | 'benign' | null;
+    confidence: number;
+    reasons: string[];
+    proposed: 'promote' | 'dismiss' | null;
+    action: 'promoted' | 'dismissed' | null;
+    model_status?: string;
+    reopened?: boolean;
+}
+const verdictTone = (v: string | null | undefined): Tone => (v === 'malicious' ? 'critical' : v === 'suspicious' ? 'medium' : v === 'benign' ? 'ok' : 'neutral');
+
+/** Why pre-triage rated the alert as it did, and what it did or would have done. */
+function PretriageDetails({ a }: { a: Alert }) {
+    const p = a.pretriage;
+    if (!p || a.priority == null) return null;
+    const did = p.action === 'promoted' ? 'Promoted by pre-triage.' : p.action === 'dismissed' ? 'Dismissed by pre-triage.'
+        : p.reopened ? 'Reopened by a person: pre-triage will not act on it again.'
+        : p.proposed ? `Would ${p.proposed} it (pre-triage is not acting on this alert).` : null;
+    return (
+        <div className="mb-3">
+            <h3 className="label-caps mb-1">Pre-triage</h3>
+            <p className="flex flex-wrap items-center gap-2 text-xs text-fg-2">
+                <Stamp tone={verdictTone(p.verdict)}>{p.verdict ?? 'not rated'}</Stamp>
+                {p.verdict && <span className="num">confidence {p.confidence}</span>}
+                <span className="num">priority {a.priority}</span>
+                {p.model_status === 'unavailable' && <span className="text-fg-3">the model was not available</span>}
+                {did && <span className="text-fg">{did}</span>}
+            </p>
+            {p.reasons.length > 0 && <ul className="mt-1.5 list-disc pl-5 text-xs text-fg-2 space-y-0.5">{p.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+        </div>
+    );
 }
 
 const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
@@ -68,7 +104,7 @@ function ConditionAdder({ fields, onAdd, scope, scopeKey }: { fields: string[]; 
     );
 }
 const alertStatusTone = (s: string): Tone => (s === 'pending' ? 'medium' : s === 'promoted' ? 'ok' : 'neutral');
-type SortKey = 'severity' | 'created_at';
+type SortKey = 'severity' | 'created_at' | 'priority';
 const PAGE_SIZES = [10, 40, 100] as const;
 
 function SimilarAlerts({ alertId, onOpen }: { alertId: number; onOpen: (id: number) => void }) {
@@ -137,6 +173,7 @@ function AlertDetailModal({ alertId, onOpen, onClose }: { alertId: number; onOpe
                         {a.case_id && <Link to={`/cases/${a.case_id}`} className="text-xs text-accent hover:underline">Case #{a.case_id}</Link>}
                     </div>
                     <p className="font-medium text-fg">{a.title}</p>
+                    <PretriageDetails a={a} />
                     <SimilarAlerts alertId={a.id} onOpen={onOpen} />
                     <AlertRuns alertId={a.id} />
                     <pre className="text-xs text-fg-2 overflow-x-auto bg-surface p-3 rounded-sm">{JSON.stringify(a.payload, null, 2)}</pre>
@@ -153,6 +190,9 @@ export default function AlertsList() {
     const statusFilter = sp.get('status') ?? 'pending';
     const severityFilter = sp.get('severity') ?? 'all';
     const sourceFilter = sp.get('source') ?? 'all';
+    const kindFilter = sp.get('kind') ?? '';      // one kind of alert / one device: set by the dashboard's links
+    const deviceFilter = sp.get('device') ?? '';
+    const pretriageFilter = ['any', 'promoted', 'dismissed'].includes(sp.get('pretriage') ?? '') ? sp.get('pretriage')! : 'all';
     const conds = parseWhere(sp.get('where'));
     const receivedFrom = sp.get('from') ?? '';
     const receivedTo = sp.get('to') ?? '';
@@ -189,15 +229,16 @@ export default function AlertsList() {
     const [actionError, setActionError] = useState<string | null>(null);
     const canAct = useCanRun();  // promote/dismiss/suppress need analyst or admin
     const cols = useAlertColumns();
-    const colSpan = FIXED_COLUMN_COUNT + cols.visibleCount;
 
     // Server sort keys: 'severity' = most severe first, '-severity' = least severe first.
-    const sortParam = sort.key === 'severity' ? (sort.dir === -1 ? 'severity' : '-severity') : (sort.dir === -1 ? '-created_at' : 'created_at');
+    const sortParam = sort.key === 'severity' ? (sort.dir === -1 ? 'severity' : '-severity') : `${sort.dir === -1 ? '-' : ''}${sort.key}`;
     const params = {
         skip: page * PAGE_SIZE, limit: PAGE_SIZE, sort: sortParam,
         ...(statusFilter !== 'all' && { status: statusFilter }),
         ...(severityFilter !== 'all' && { severity: severityFilter }),
         ...(sourceFilter !== 'all' && { source: sourceFilter }),
+        ...(pretriageFilter !== 'all' && { pretriage_action: pretriageFilter }),
+        ...(kindFilter && { kind: kindFilter }), ...(deviceFilter && { device: deviceFilter }),
         ...(conds.length && { where: JSON.stringify(conds) }),
     };
     const timeKey = range || `${receivedFrom}|${receivedTo}`;
@@ -212,6 +253,9 @@ export default function AlertsList() {
     });
     const filtered = result?.items ?? [];
     const total = result?.total ?? 0;
+    // The priority column and the pre-triage filter appear once the organization's alerts are being scored.
+    const scored = pretriageFilter !== 'all' || sort.key === 'priority' || filtered.some(a => a.priority != null);
+    const colSpan = FIXED_COLUMN_COUNT + cols.visibleCount + (scored ? 1 : 0);
     const { data: sources = [] } = useQuery<string[]>({
         queryKey: ['alerts', 'sources'],
         queryFn: async () => (await api.get('/alerts/sources')).data,
@@ -228,6 +272,13 @@ export default function AlertsList() {
         onMutate: () => setActionError(null),
         onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts'] }),
         onError: (e) => setActionError(apiErrorMessage(e, 'Could not dismiss the alert.')),
+    });
+
+    const reopen = useMutation({
+        mutationFn: async (id: number) => (await api.post(`/alerts/${id}/reopen`)).data,
+        onMutate: () => setActionError(null),
+        onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts'] }),
+        onError: (e) => setActionError(apiErrorMessage(e, 'Could not reopen the alert.')),
     });
 
     const bulkDismiss = useMutation({
@@ -254,8 +305,8 @@ export default function AlertsList() {
     const openAlert = (id: number) => setViewing(id);
 
     const filtersActive = statusFilter !== 'pending' || severityFilter !== 'all' || sourceFilter !== 'all'
-        || conds.length > 0 || timeActive;
-    const clearFilters = () => { setParams({ status: null, severity: null, source: null, where: null, from: null, to: null, range: null }); resetView(); };
+        || pretriageFilter !== 'all' || !!kindFilter || !!deviceFilter || conds.length > 0 || timeActive;
+    const clearFilters = () => { setParams({ status: null, severity: null, source: null, pretriage: null, kind: null, device: null, where: null, from: null, to: null, range: null }); resetView(); };
     const addCond = (c: Condition) => {
         if (conds.length < MAX_CONDITIONS && !conds.some((x) => x.field === c.field && x.op === c.op && x.value === c.value)) setConds([...conds, c]);
     };
@@ -281,7 +332,15 @@ export default function AlertsList() {
         </div>
     ) : a.case_id ? (
         <Link to={`/cases/${a.case_id}`} className="text-xs text-accent hover:underline">Case #{a.case_id}</Link>
-    ) : !a.suppression_rule_id ? suppressLink(a.id) : <span className="text-xs text-muted">—</span>;
+    ) : (
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1">
+            {a.status === 'dismissed' && (
+                <Button size="sm" variant="ghost" title="Put the alert back in the queue as pending"
+                    disabled={reopen.isPending && reopen.variables === a.id} onClick={() => reopen.mutate(a.id)}><RotateCcw size={12} aria-hidden />Reopen</Button>
+            )}
+            {!a.suppression_rule_id && suppressLink(a.id)}
+        </div>
+    );
 
     return (
         <div className="p-4 space-y-4">
@@ -301,6 +360,14 @@ export default function AlertsList() {
                     <option value="promoted">Promoted</option>
                     <option value="dismissed">Dismissed</option>
                 </Select>
+                {scored && (
+                    <Select inputSize="sm" className="w-auto" aria-label="Handled by pre-triage" value={pretriageFilter} onChange={e => { setParams({ pretriage: e.target.value }); resetView(); }}>
+                        <option value="all">Any handling</option>
+                        <option value="any">Handled by pre-triage</option>
+                        <option value="promoted">Promoted by pre-triage</option>
+                        <option value="dismissed">Dismissed by pre-triage</option>
+                    </Select>
+                )}
                 <TimeRangePicker value={{ range, from: receivedFrom, to: receivedTo }} refresh={refresh}
                     onChange={(v) => { setParams({ range: v.range || null, from: v.from || null, to: v.to || null }); resetView(); }}
                     onRefresh={(n) => setParams({ refresh: n || null, page: page + 1 })} />
@@ -321,8 +388,14 @@ export default function AlertsList() {
                 </section>
             )}
 
-            {(conds.length > 0 || timeActive) && (
+            {(conds.length > 0 || timeActive || !!kindFilter || !!deviceFilter) && (
                 <ul aria-label="Active field filters" className="flex flex-wrap items-center gap-1.5">
+                    {([['kind', 'Kind of alert', kindFilter.replace(/^[^|]*\|/, '')], ['device', 'Device', deviceFilter]] as const).filter(([, , v]) => v).map(([key, label, v]) => (
+                        <li key={key}><button type="button" onClick={() => { setParams({ [key]: null }); resetView(); }} aria-label={`Remove filter: ${label}`}
+                            className="inline-flex items-center gap-1 h-7 px-2 rounded-sm border border-accent/40 bg-accent/10 text-xs text-fg hover:border-accent">
+                            {label}: <span className="font-mono truncate max-w-[24rem]">{v}</span><X size={12} aria-hidden />
+                        </button></li>
+                    ))}
                     {conds.map((c, i) => (
                         <li key={`${c.field}|${c.op}|${c.value}`}>
                             <button type="button" onClick={() => setConds(conds.filter((_, j) => j !== i))} aria-label={`Remove filter: ${describe(c)}`}
@@ -367,6 +440,7 @@ export default function AlertsList() {
                                     onChange={() => setSelected(allSelected ? new Set() : new Set(filtered.map(a => a.id)))} />}
                             </th>
                             <th className="px-3 py-2 w-8"><span className="sr-only">Details</span></th>
+                            {scored && <th className="hidden sm:table-cell px-3 py-2 w-32">{sortHeader('priority', 'Priority')}</th>}
                             {cols.isVisible('severity') && <th className="hidden sm:table-cell px-3 py-2 w-28">{sortHeader('severity', 'Severity')}</th>}
                             {/* Below sm the title needs the width: source hides here and shows in the expanded details instead. */}
                             {cols.isVisible('source') && <th className="hidden sm:table-cell px-3 py-2 w-40">Source</th>}
@@ -395,6 +469,16 @@ export default function AlertsList() {
                                             {expanded === a.id ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                                         </button>
                                     </td>
+                                    {scored && (
+                                        <td className="hidden sm:table-cell px-3 py-2.5 whitespace-nowrap">
+                                            {a.priority == null ? <span className="text-xs text-fg-3">—</span> : (
+                                                <span className="inline-flex items-center gap-1.5" title={a.pretriage?.reasons.join('\n')}>
+                                                    <span className="num text-sm text-fg w-6 text-right">{a.priority}</span>
+                                                    {a.pretriage?.verdict && <Stamp tone={verdictTone(a.pretriage.verdict)}>{a.pretriage.verdict}</Stamp>}
+                                                </span>
+                                            )}
+                                        </td>
+                                    )}
                                     {cols.isVisible('severity') && <td className="hidden sm:table-cell px-3 py-2.5"><SeverityStamp severity={a.severity} /></td>}
                                     {cols.isVisible('source') && <td className="hidden sm:table-cell px-3 py-2.5"><span className="text-xs text-fg-2">{a.source}</span></td>}
                                     <td className="px-3 py-2.5 font-medium text-fg">
@@ -405,6 +489,7 @@ export default function AlertsList() {
                                             <Link to="/alerts/suppressions" title="Dismissed at ingest by a suppression rule"
                                                 className="ml-1.5 text-xs font-normal text-muted hover:text-fg-2">rule #{a.suppression_rule_id}</Link>
                                         )}
+                                        {a.pretriage?.action && <span className="ml-1.5 text-xs font-normal text-muted">{a.pretriage.action} by pre-triage</span>}
                                         {/* Phones: the actions column would scroll off-screen, so actions sit under the title. */}
                                         <div className="sm:hidden mt-2 font-normal">{rowActions(a)}</div>
                                     </td>
@@ -414,6 +499,8 @@ export default function AlertsList() {
                                 </tr>
                                 {expanded === a.id && (
                                     <tr><td colSpan={colSpan} className="px-4 py-3 bg-surface">
+                                        <PretriageDetails a={a} />
+                                        {a.status === 'dismissed' && a.dismiss_reason && !a.pretriage?.action && <p className="mb-3 text-xs text-fg-2">Dismissed: {a.dismiss_reason}</p>}
                                         <SimilarAlerts alertId={a.id} onOpen={openAlert} />
                                         <AlertRuns alertId={a.id} />
                                         <p className="sm:hidden mb-2 text-xs text-fg-3">Source: <span className="text-fg-2">{a.source}</span></p>

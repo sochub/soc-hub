@@ -23,7 +23,8 @@ _SEVERITY_RANK = sql_case(
     {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}, value=Alert.severity, else_=0)
 # Alert list orderings (REST ``sort`` and the MCP list_alerts tool).
 SORTS = {"-created_at": Alert.created_at.desc(), "created_at": Alert.created_at.asc(),
-         "severity": _SEVERITY_RANK.desc(), "-severity": _SEVERITY_RANK.asc()}
+         "severity": _SEVERITY_RANK.desc(), "-severity": _SEVERITY_RANK.asc(),
+         "-priority": Alert.priority.desc().nullslast(), "priority": Alert.priority.asc().nullsfirst()}
 
 
 # ---- list filters on alert fields (the same field/op vocabulary as suppression rules) ----

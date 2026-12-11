@@ -117,6 +117,10 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.briefs.fetch_briefs_task",
         "schedule": crontab(minute="5,35"),  # every 30 minutes; does nothing until an organization turns briefs on
     },
+    "alert-pretriage": {
+        "task": "app.tasks.pretriage.sweep_task",
+        "schedule": 60.0,  # stamps new alerts with their kind and device; scores them where pre-triage is on
+    },
     "purge-alerts": {
         "task": "app.tasks.retention.purge_alerts_task",
         "schedule": crontab(hour=2, minute=30),  # daily, 02:30 UTC (before the email-artifact cleanup)
