@@ -133,7 +133,7 @@ export default function Portfolio() {
                                 <span key={s} className="inline-flex items-center gap-1"><span className="num text-fg-2">{t.by_severity[s]}</span><SeverityStamp severity={s} /></span>
                             ))}
                             {!(['critical', 'high', 'medium', 'low'] as const).some((s) => t.by_severity[s]) && <span>No open cases</span>}
-                            {t.oldest_open_hours != null && <span className="num">· oldest {hours(t.oldest_open_hours)}</span>}
+                            {t.oldest_open_hours != null && <span className="num ml-auto whitespace-nowrap">oldest {hours(t.oldest_open_hours)}</span>}
                         </div>
                     </article>
                 ))}
@@ -164,7 +164,7 @@ export default function Portfolio() {
                                     <td className="px-3 py-2.5 text-xs text-fg-2 whitespace-nowrap">{q.tenant_name}</td>
                                     <td className="px-3 py-2.5"><button type="button" onClick={(e) => { e.stopPropagation(); open(q.tenant_id, `/cases/${q.case_id}`); }} className="text-fg hover:underline text-left"><span className="num text-fg-3">#{q.case_id}</span> {q.title}</button></td>
                                     <td className="px-3 py-2.5"><StatusStamp status={q.status} /></td>
-                                    <td className="px-3 py-2.5 text-xs text-fg-3">{q.owner ?? <span className="text-severity-high">Unassigned</span>}</td>
+                                    <td className="px-3 py-2.5 text-xs text-fg-3 whitespace-nowrap">{q.owner ?? <span className="text-severity-high">Unassigned</span>}</td>
                                     <td className="px-3 py-2.5 text-xs num text-fg-3">{hours((dataUpdatedAt - new Date(q.created_at).getTime()) / 3_600_000)}</td>
                                 </tr>
                             ))}

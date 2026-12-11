@@ -190,7 +190,7 @@ export default function AutomationsList() {
                     <table className="w-full text-sm">
                         <thead className="text-left label-caps">
                             <tr><th className="px-3 py-2">Name</th><th className="px-3 py-2">Trigger</th><th className="px-3 py-2">Enabled</th>
-                                <th className="px-3 py-2">Last run</th><th className="px-3 py-2">Runs</th>
+                                <th className="px-3 py-2 whitespace-nowrap">Last run</th><th className="px-3 py-2">Runs</th>
                                 {isAdmin && <th className="px-3 py-2"><span className="sr-only">Actions</span></th>}</tr>
                         </thead>
                         <tbody className="divide-y divide-line">

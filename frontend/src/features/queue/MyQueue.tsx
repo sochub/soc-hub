@@ -27,7 +27,7 @@ function Section({ title, page, empty }: { title: string; page: Page<Case>; empt
                     {cases.map(c => (
                         <li key={c.id}>
                             <Link to={`/cases/${c.id}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-raised transition-colors">
-                                <SeverityStamp severity={c.severity} className="shrink-0" />
+                                <span className="flex w-[4.75rem] shrink-0"><SeverityStamp severity={c.severity} /></span>
                                 <span className="num text-xs text-fg-3 w-12 shrink-0">#{c.id}</span>
                                 <span className="text-sm text-fg truncate flex-1">{c.title}</span>
                                 <StatusStamp status={c.status} className="hidden sm:inline-flex" />
@@ -77,7 +77,7 @@ function WaitingForMyGroups() {
                 <ul className="divide-y divide-line">
                     {rows.map(r => (
                         <li key={r.id} className="flex items-center gap-3 px-4 py-2.5">
-                            <SeverityStamp severity={r.severity} className="shrink-0" />
+                            <span className="flex w-[4.75rem] shrink-0"><SeverityStamp severity={r.severity} /></span>
                             <Link to={`/cases/${r.case_id}`} className="flex-1 min-w-0 hover:underline">
                                 <span className="num text-xs text-fg-3 mr-2">#{r.case_id}</span>
                                 <span className="text-sm text-fg truncate">{r.case_title}</span>
