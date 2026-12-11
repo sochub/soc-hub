@@ -186,7 +186,7 @@ export default function CasesList() {
             <PageHeader
                 title="Cases"
                 count={view === 'table' && result ? total : undefined}
-                className="mb-0"
+                className="mb-6"
             />
 
             <div className="flex flex-wrap items-center gap-2" role="search">

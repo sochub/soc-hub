@@ -77,7 +77,7 @@ export default function ApiDocs() {
     const schema = useQuery({ queryKey: ['openapi'], queryFn: () => api.get('/openapi.json').then(r => r.data), staleTime: Infinity });
     return (
         <PageContainer>
-            <PageHeader title="API docs" description="Build integrations against the sochub API." className="mb-0" />
+            <PageHeader title="API docs" description="Build integrations against the sochub API." className="mb-6" />
 
             <Card className="p-4 space-y-3">
                 <h2 className="text-sm font-semibold text-fg">Webhook quickstart</h2>

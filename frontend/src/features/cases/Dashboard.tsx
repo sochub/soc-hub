@@ -208,7 +208,7 @@ export default function Dashboard() {
     const header = (
         <PageHeader
             title="Overview"
-            className="mb-0"
+            className="mb-6"
         />
     );
 

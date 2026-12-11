@@ -114,7 +114,7 @@ export default function MyQueue() {
 
     return (
         <PageContainer width="wide">
-            <PageHeader title="My queue" description="What needs you right now." className="mb-0" />
+            <PageHeader title="My queue" description="What needs you right now." className="mb-6" />
             {isLoading ? (
                 <Skeleton rows={8} />
             ) : isError ? (
