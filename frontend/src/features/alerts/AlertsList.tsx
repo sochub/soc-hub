@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { api } from '../../api/client';
+import { cn } from '../../lib/utils';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, X, CheckCircle, BellOff, ListFilter, RotateCcw } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import PromoteAlertModal from './PromoteAlertModal';
@@ -103,8 +104,14 @@ function ConditionAdder({ fields, onAdd, scope, scopeKey }: { fields: string[]; 
         </form>
     );
 }
+// With the pre-triage columns on, the received time drops the year and seconds to leave room (the full time is the tooltip).
+const received = (iso: string, short: boolean) => short
+    ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    : new Date(iso).toLocaleString();
 const alertStatusTone = (s: string): Tone => (s === 'pending' ? 'medium' : s === 'promoted' ? 'ok' : 'neutral');
 type SortKey = 'severity' | 'created_at' | 'priority';
+/** Pre-triage columns (priority, verdict, confidence): present only while the organization's alerts are being scored. */
+const PRETRIAGE_COLUMNS = 3;
 const PAGE_SIZES = [10, 40, 100] as const;
 
 function SimilarAlerts({ alertId, onOpen }: { alertId: number; onOpen: (id: number) => void }) {
@@ -255,7 +262,7 @@ export default function AlertsList() {
     const total = result?.total ?? 0;
     // The priority column and the pre-triage filter appear once the organization's alerts are being scored.
     const scored = pretriageFilter !== 'all' || sort.key === 'priority' || filtered.some(a => a.priority != null);
-    const colSpan = FIXED_COLUMN_COUNT + cols.visibleCount + (scored ? 1 : 0);
+    const colSpan = FIXED_COLUMN_COUNT + cols.visibleCount + (scored ? PRETRIAGE_COLUMNS : 0);
     const { data: sources = [] } = useQuery<string[]>({
         queryKey: ['alerts', 'sources'],
         queryFn: async () => (await api.get('/alerts/sources')).data,
@@ -327,7 +334,7 @@ export default function AlertsList() {
     ) : a.status === 'pending' ? (
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-1">
             <Button size="sm" onClick={() => setPromoting(a)}><CheckCircle size={12} aria-hidden />Promote</Button>
-            <Button size="sm" variant="ghost" disabled={dismiss.isPending && dismiss.variables === a.id} onClick={() => dismiss.mutate(a.id)}><X size={12} aria-hidden />Dismiss</Button>
+            <Button size="sm" variant="ghost" disabled={dismiss.isPending && dismiss.variables === a.id} onClick={() => dismiss.mutate(a.id)} aria-label="Dismiss" title="Dismiss"><X size={12} aria-hidden /><span className={cn(scored && 'sm:hidden 2xl:inline')}>Dismiss</span></Button>
             {suppressLink(a.id)}
         </div>
     ) : a.case_id ? (
@@ -440,13 +447,17 @@ export default function AlertsList() {
                                     onChange={() => setSelected(allSelected ? new Set() : new Set(filtered.map(a => a.id)))} />}
                             </th>
                             <th className="px-3 py-2 w-8"><span className="sr-only">Details</span></th>
-                            {scored && <th className="hidden sm:table-cell px-3 py-2 w-32">{sortHeader('priority', 'Priority')}</th>}
+                            {scored && <>
+                                <th className="hidden sm:table-cell pl-3 pr-2 py-2 w-20">{sortHeader('priority', 'Priority')}</th>
+                                <th className="hidden sm:table-cell px-2 py-2 w-28">Verdict</th>
+                                <th className="hidden sm:table-cell px-2 py-2 w-24" title="How sure pre-triage is of the verdict, 0 to 100">Confidence</th>
+                            </>}
                             {cols.isVisible('severity') && <th className="hidden sm:table-cell px-3 py-2 w-28">{sortHeader('severity', 'Severity')}</th>}
                             {/* Below sm the title needs the width: source hides here and shows in the expanded details instead. */}
-                            {cols.isVisible('source') && <th className="hidden sm:table-cell px-3 py-2 w-40">Source</th>}
-                            <th className="px-3 py-2 sm:min-w-56">Title</th>
+                            {cols.isVisible('source') && <th className={cn('hidden sm:table-cell px-3 py-2', scored ? 'w-28' : 'w-40')}>Source</th>}
+                            <th className={cn('px-3 py-2', scored ? 'sm:min-w-48' : 'sm:min-w-56')}>Title</th>
                             {cols.isVisible('status') && <th className="hidden sm:table-cell px-3 py-2 w-28">Status</th>}
-                            {cols.isVisible('created_at') && <th className="hidden sm:table-cell px-3 py-2 w-40">{sortHeader('created_at', 'Received')}</th>}
+                            {cols.isVisible('created_at') && <th className={cn('hidden sm:table-cell px-3 py-2', scored ? 'w-32' : 'w-40')}>{sortHeader('created_at', 'Received')}</th>}
                             <th className="hidden sm:table-cell px-3 py-2 w-56 2xl:w-72">Actions</th>
                         </tr>
                     </thead>
@@ -469,16 +480,17 @@ export default function AlertsList() {
                                             {expanded === a.id ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                                         </button>
                                     </td>
-                                    {scored && (
-                                        <td className="hidden sm:table-cell px-3 py-2.5 whitespace-nowrap">
-                                            {a.priority == null ? <span className="text-xs text-fg-3">—</span> : (
-                                                <span className="inline-flex items-center gap-1.5" title={a.pretriage?.reasons.join('\n')}>
-                                                    <span className="num text-sm text-fg w-7 text-right">{a.priority}</span>
-                                                    {a.pretriage?.verdict && <Stamp tone={verdictTone(a.pretriage.verdict)}>{a.pretriage.verdict}</Stamp>}
-                                                </span>
-                                            )}
+                                    {scored && <>
+                                        <td className="hidden sm:table-cell pl-3 pr-2 py-2.5 num text-sm text-fg" title={a.pretriage?.reasons.join('\n')}>
+                                            {a.priority ?? <span className="text-fg-3">—</span>}
                                         </td>
-                                    )}
+                                        <td className="hidden sm:table-cell px-2 py-2.5">
+                                            {a.pretriage?.verdict ? <Stamp tone={verdictTone(a.pretriage.verdict)}>{a.pretriage.verdict}</Stamp> : <span className="text-xs text-fg-3">{a.priority == null ? '—' : 'not rated'}</span>}
+                                        </td>
+                                        <td className="hidden sm:table-cell px-2 py-2.5 num text-sm text-fg-2">
+                                            {a.pretriage?.verdict ? a.pretriage.confidence : <span className="text-fg-3">—</span>}
+                                        </td>
+                                    </>}
                                     {cols.isVisible('severity') && <td className="hidden sm:table-cell px-3 py-2.5"><SeverityStamp severity={a.severity} /></td>}
                                     {cols.isVisible('source') && <td className="hidden sm:table-cell px-3 py-2.5"><span className="text-xs text-fg-2">{a.source}</span></td>}
                                     <td className="px-3 py-2.5 font-medium text-fg">
@@ -498,7 +510,7 @@ export default function AlertsList() {
                                         <div className="sm:hidden mt-2 font-normal">{rowActions(a)}</div>
                                     </td>
                                     {cols.isVisible('status') && <td className="hidden sm:table-cell px-3 py-2.5"><Stamp tone={alertStatusTone(a.status)}>{a.status}</Stamp></td>}
-                                    {cols.isVisible('created_at') && <td className="hidden sm:table-cell px-3 py-2.5 text-fg-3 text-xs whitespace-nowrap num">{new Date(a.created_at).toLocaleString()}</td>}
+                                    {cols.isVisible('created_at') && <td className="hidden sm:table-cell px-3 py-2.5 text-fg-3 text-xs whitespace-nowrap num" title={new Date(a.created_at).toLocaleString()}>{received(a.created_at, scored)}</td>}
                                     <td className="hidden sm:table-cell px-3 py-2.5">{rowActions(a)}</td>
                                 </tr>
                                 {expanded === a.id && (
