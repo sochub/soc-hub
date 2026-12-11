@@ -33,7 +33,7 @@ export default function PretriageSection() {
         <div>
             <label htmlFor={`pretriage-${key}`} className="block text-xs font-medium text-fg-2">{label}</label>
             <input id={`pretriage-${key}`} type="number" min={min} max={100} placeholder="never" aria-describedby={`pretriage-${key}-help`}
-                className={`${input} w-28`} value={s[key] ?? ''} disabled={s.mode !== 'act'}
+                className={`${input} w-28`} value={s[key] ?? ''}
                 onChange={(e) => setDraft({ ...s, [key]: e.target.value === '' ? null : Number(e.target.value) })} />
             <p id={`pretriage-${key}-help`} className="mt-1 text-xs text-fg-3">{min} to 100. Empty means never.</p>
         </div>
@@ -60,7 +60,7 @@ export default function PretriageSection() {
                 {level('promote_at', 50, 'Promote to a case at confidence')}
                 {level('dismiss_at', 80, 'Dismiss at confidence')}
             </div>
-            {s.mode !== 'act' && <p className="mt-2 text-xs text-fg-3">Choose "Score and act" to set these.</p>}
+            {s.mode !== 'act' && <p className="mt-2 text-xs text-fg-3">In "Score only" these decide what each alert says would have happened. Nothing is promoted or dismissed until you choose "Score and act".</p>}
             <ul className="mt-3 list-disc pl-5 text-xs text-fg-2 space-y-1">
                 <li>The model alone never reaches more than {g.model_alone_cap}: higher confidence needs your IOC list, an open case or what people decided before.</li>
                 <li>Promoted alerts of one kind share one case for 24 hours, or join the open case they match.</li>
