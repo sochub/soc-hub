@@ -208,7 +208,7 @@ export default function Dashboard() {
     const header = (
         <PageHeader
             title="Overview"
-            className="mb-0"
+            className="mb-6"
         />
     );
 
@@ -268,8 +268,8 @@ export default function Dashboard() {
                                 <li key={c.id}>
                                     <Link to={`/cases/${c.id}`}
                                         className="flex items-center gap-3 px-4 py-2.5 hover:bg-raised transition-colors group">
-                                        <SeverityStamp severity={c.severity} className="shrink-0" />
-                                        <span className="num text-xs text-fg-3 shrink-0">#{c.id}</span>
+                                        <span className="flex w-[4.75rem] shrink-0"><SeverityStamp severity={c.severity} /></span>
+                                        <span className="num text-xs text-fg-3 w-10 shrink-0">#{c.id}</span>
                                         <span className="text-sm text-fg truncate flex-1 group-hover:text-accent">{c.title}</span>
                                         <StatusStamp status={c.status} className="hidden sm:inline-flex" />
                                         <SlaClock c={c} now={now} />
@@ -486,7 +486,7 @@ export default function Dashboard() {
                         {recentCases.map(c => (
                             <li key={c.id}>
                                 <Link to={`/cases/${c.id}`} className="flex items-center gap-3 py-2 -mx-2 px-2 rounded-sm hover:bg-raised transition-colors group">
-                                    <SeverityStamp severity={c.severity} className="shrink-0" />
+                                    <span className="flex w-[4.75rem] shrink-0"><SeverityStamp severity={c.severity} /></span>
                                     <span className="text-sm text-fg truncate flex-1 group-hover:text-accent">{c.title}</span>
                                     <StatusStamp status={c.status} className="hidden sm:inline-flex" />
                                     <span className="num text-xs text-fg-3 shrink-0 w-14 text-right">{fmtDate(c.created_at)}</span>

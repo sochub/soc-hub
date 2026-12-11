@@ -102,13 +102,13 @@ export default function Portfolio() {
         }
     };
 
-    if (isLoading) return <PageContainer><PageHeader title="Organizations" className="mb-0" /><Skeleton rows={8} /></PageContainer>;
-    if (isError || !data) return <PageContainer><PageHeader title="Organizations" className="mb-0" /><ErrorState message="Could not load your organizations." onRetry={() => refetch()} /></PageContainer>;
+    if (isLoading) return <PageContainer><PageHeader title="Organizations" className="mb-6" /><Skeleton rows={8} /></PageContainer>;
+    if (isError || !data) return <PageContainer><PageHeader title="Organizations" className="mb-6" /><ErrorState message="Could not load your organizations." onRetry={() => refetch()} /></PageContainer>;
     const queue = tenantFilter === 'all' ? data.queue : data.queue.filter((q) => q.tenant_id === tenantFilter);
     return (
         <PageContainer>
-            <PageHeader title="Organizations" count={data.tenants.length} className="mb-0" description={<>
-                Every organization you work in, and one queue of their open cases: SLA breaches first, then severity, then age.
+            <PageHeader title="Organizations" count={data.tenants.length} className="mb-6" description={<>
+                Open cases across every organization you work in.
                 {data.hidden_tenants > 0 && ` ${data.hidden_tenants} organization${data.hidden_tenants > 1 ? 's' : ''} need a different sign-in (SSO or two-factor) and are not shown.`}
             </>} />
             {switchError && <p role="alert" className="text-sm text-severity-critical">{switchError}</p>}
@@ -133,7 +133,7 @@ export default function Portfolio() {
                                 <span key={s} className="inline-flex items-center gap-1"><span className="num text-fg-2">{t.by_severity[s]}</span><SeverityStamp severity={s} /></span>
                             ))}
                             {!(['critical', 'high', 'medium', 'low'] as const).some((s) => t.by_severity[s]) && <span>No open cases</span>}
-                            {t.oldest_open_hours != null && <span className="num">· oldest {hours(t.oldest_open_hours)}</span>}
+                            {t.oldest_open_hours != null && <span className="num ml-auto whitespace-nowrap">oldest {hours(t.oldest_open_hours)}</span>}
                         </div>
                     </article>
                 ))}
@@ -141,7 +141,8 @@ export default function Portfolio() {
             {digestFor && <DigestPanel key={digestFor.id} tenant={digestFor} onClose={() => setDigestFor(null)} />}
             <section className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-sm font-semibold text-fg">Open cases <span className="num ml-1 font-normal text-fg-3">{queue.length}{data.queue_total > data.queue.length && ` of ${data.queue_total}`}</span></h2>
+                    <h2 className="text-sm font-semibold text-fg">Open cases <span className="num ml-1 font-normal text-fg-3">{queue.length}{data.queue_total > data.queue.length && ` of ${data.queue_total}`}</span>
+                        <span className="ml-2 text-xs font-normal text-fg-3">SLA breaches first, then severity, then age</span></h2>
                     <Label htmlFor="portfolio-org-filter" className="sr-only">Organization</Label>
                     <Select id="portfolio-org-filter" inputSize="sm" value={tenantFilter} onChange={(e) => setTenantFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
                         className="ml-auto w-auto">
@@ -163,7 +164,7 @@ export default function Portfolio() {
                                     <td className="px-3 py-2.5 text-xs text-fg-2 whitespace-nowrap">{q.tenant_name}</td>
                                     <td className="px-3 py-2.5"><button type="button" onClick={(e) => { e.stopPropagation(); open(q.tenant_id, `/cases/${q.case_id}`); }} className="text-fg hover:underline text-left"><span className="num text-fg-3">#{q.case_id}</span> {q.title}</button></td>
                                     <td className="px-3 py-2.5"><StatusStamp status={q.status} /></td>
-                                    <td className="px-3 py-2.5 text-xs text-fg-3">{q.owner ?? <span className="text-severity-high">Unassigned</span>}</td>
+                                    <td className="px-3 py-2.5 text-xs text-fg-3 whitespace-nowrap">{q.owner ?? <span className="text-severity-high">Unassigned</span>}</td>
                                     <td className="px-3 py-2.5 text-xs num text-fg-3">{hours((dataUpdatedAt - new Date(q.created_at).getTime()) / 3_600_000)}</td>
                                 </tr>
                             ))}
