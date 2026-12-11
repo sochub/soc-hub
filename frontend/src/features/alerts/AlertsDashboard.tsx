@@ -132,7 +132,11 @@ export default function AlertsDashboard() {
     };
     const devices = highDevices ? data.top_devices_high : data.top_devices;
     const age = data.pending_age;
-    const ages: [string, number][] = [['Under 1 hour', age.under_1h], ['1 to 4 hours', age['1h_to_4h']], ['4 to 24 hours', age['4h_to_24h']], ['Over 24 hours', age.over_24h]];
+    // Each age bucket opens the pending alerts received in that window (datetime-local values, as the list expects).
+    const ago = (hours: number) => { const d = new Date(dataUpdatedAt - hours * 3_600_000); return new Date(+d - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
+    const aged = (from?: number, to?: number) => `/alerts?${new URLSearchParams({ status: 'pending', ...scope, ...(from != null && { from: ago(from) }), ...(to != null && { to: ago(to) }) })}`;
+    const ages: [string, number, string][] = [['Under 1 hour', age.under_1h, aged(1)], ['1 to 4 hours', age['1h_to_4h'], aged(4, 1)],
+        ['4 to 24 hours', age['4h_to_24h'], aged(24, 4)], ['Over 24 hours', age.over_24h, aged(undefined, 24)]];
 
     return (
         <div className="p-4 space-y-3">
@@ -155,10 +159,10 @@ export default function AlertsDashboard() {
 
             <div className="grid grid-cols-2 lg:grid-cols-6 gap-px bg-line border border-line rounded-md overflow-hidden">
                 <Tile label="Received" value={c.total.toLocaleString()} to={list({})}
-                    sub={change === null ? 'no alerts in the period before' : (
-                        <span className="inline-flex items-center gap-1">
+                    sub={change === null ? 'none in the period before' : (
+                        <span className="inline-flex items-center gap-1 whitespace-nowrap" title={`${c.previous_total.toLocaleString()} in the period before`}>
                             {change >= 0 ? <ArrowUpRight size={12} aria-hidden /> : <ArrowDownRight size={12} aria-hidden />}
-                            {Math.abs(change)}% {change >= 0 ? 'more' : 'fewer'} than the period before ({c.previous_total.toLocaleString()})
+                            <span className="num">{Math.abs(change)}%</span> vs. {c.previous_total.toLocaleString()} before
                         </span>
                     )} />
                 <Tile label="Pending" value={c.pending.toLocaleString()} to={list({ status: 'pending' })} sub="awaiting review" />
@@ -167,7 +171,7 @@ export default function AlertsDashboard() {
                 <Tile label="Promoted" value={c.promoted.toLocaleString()} to={list({ status: 'promoted' })}
                     sub={c.promoted_by_pretriage ? `${c.promoted_by_pretriage.toLocaleString()} by pre-triage` : 'into a case'} />
                 <Tile label="Dismissed by people" value={c.dismissed_by_people.toLocaleString()} to={list({ status: 'dismissed' })}
-                    sub={c.dismissed_by_pretriage ? `${c.dismissed_by_pretriage.toLocaleString()} more by pre-triage` : undefined} />
+                    sub={c.dismissed_by_pretriage ? `${c.dismissed_by_pretriage.toLocaleString()} more by pre-triage` : 'by hand'} />
                 <Tile label="Suppressed by rules" value={c.suppressed.toLocaleString()} to="/alerts/suppressions" sub="dismissed at ingest" />
             </div>
 
@@ -194,9 +198,10 @@ export default function AlertsDashboard() {
                 <Panel title="Pending alerts, by age" action={<Link to="/alerts" className="text-xs text-accent hover:underline">Open the queue</Link>}>
                     <p className="text-xs text-fg-3 mb-2">Every pending alert, whenever it arrived.</p>
                     <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
-                        {ages.map(([label, n]) => (
+                        {ages.map(([label, n, to]) => (
                             <div key={label} className="flex justify-between"><dt className="text-fg-2">{label}</dt>
-                                <dd className={cn('num', label === 'Over 24 hours' && n > 0 ? 'text-severity-high' : 'text-fg')}>{n.toLocaleString()}</dd></div>
+                                <dd><Link to={to} className={cn('num hover:underline', label === 'Over 24 hours' && n > 0 ? 'text-severity-high' : 'text-fg')}
+                                    aria-label={`${n} pending, ${label.toLowerCase()}`}>{n.toLocaleString()}</Link></dd></div>
                         ))}
                     </dl>
                     {age.oldest.length > 0 && (

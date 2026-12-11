@@ -317,7 +317,7 @@ export default function AlertsList() {
     });
     const suppressLink = (id: number) => (
         <Link to={`/alerts/suppressions?from_alert=${id}`} title="Create a suppression rule pre-filled from this alert"
-            className={buttonClass('ghost', 'sm')}><BellOff size={12} aria-hidden />Suppress similar</Link>
+            aria-label="Suppress similar alerts" className={buttonClass('ghost', 'sm')}><BellOff size={12} aria-hidden /><span className="sm:hidden 2xl:inline">Suppress similar</span></Link>
     );
 
     // Viewers see the linked case only; promote, dismiss and suppress need analyst or admin.
@@ -447,7 +447,7 @@ export default function AlertsList() {
                             <th className="px-3 py-2 sm:min-w-56">Title</th>
                             {cols.isVisible('status') && <th className="hidden sm:table-cell px-3 py-2 w-28">Status</th>}
                             {cols.isVisible('created_at') && <th className="hidden sm:table-cell px-3 py-2 w-40">{sortHeader('created_at', 'Received')}</th>}
-                            <th className="hidden sm:table-cell px-3 py-2 w-72">Actions</th>
+                            <th className="hidden sm:table-cell px-3 py-2 w-56 2xl:w-72">Actions</th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
@@ -473,7 +473,7 @@ export default function AlertsList() {
                                         <td className="hidden sm:table-cell px-3 py-2.5 whitespace-nowrap">
                                             {a.priority == null ? <span className="text-xs text-fg-3">—</span> : (
                                                 <span className="inline-flex items-center gap-1.5" title={a.pretriage?.reasons.join('\n')}>
-                                                    <span className="num text-sm text-fg w-6 text-right">{a.priority}</span>
+                                                    <span className="num text-sm text-fg w-7 text-right">{a.priority}</span>
                                                     {a.pretriage?.verdict && <Stamp tone={verdictTone(a.pretriage.verdict)}>{a.pretriage.verdict}</Stamp>}
                                                 </span>
                                             )}
@@ -483,7 +483,11 @@ export default function AlertsList() {
                                     {cols.isVisible('source') && <td className="hidden sm:table-cell px-3 py-2.5"><span className="text-xs text-fg-2">{a.source}</span></td>}
                                     <td className="px-3 py-2.5 font-medium text-fg">
                                         {/* Phones: severity rides above the title instead of taking a column. */}
-                                        <SeverityStamp severity={a.severity} className="sm:hidden mb-1.5" />
+                                        <span className="sm:hidden mb-1.5 flex flex-wrap items-center gap-1.5">
+                                            <SeverityStamp severity={a.severity} />
+                                            {a.pretriage?.verdict && <Stamp tone={verdictTone(a.pretriage.verdict)}>{a.pretriage.verdict}</Stamp>}
+                                            {a.priority != null && <span className="num text-xs font-normal text-fg-3">priority {a.priority}</span>}
+                                        </span>
                                         <span className="block sm:inline">{a.title}</span>
                                         {a.suppression_rule_id && (
                                             <Link to="/alerts/suppressions" title="Dismissed at ingest by a suppression rule"
