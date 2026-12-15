@@ -452,7 +452,7 @@ async def new_features(c: httpx.AsyncClient, tid: int, hero_ids: list[int]) -> N
                          "name": proc, "pid": pid}
                         for t, st, sip, sp, dip, dp, proc, pid in (
                             ("tcp", "established", "192.0.2.45", 50122, "203.0.113.77", 443, "updater.exe", 6120),
-                            ("tcp", "listening", "0.0.0.0", 3389, "0.0.0.0", 0, "svchost.exe", 1188),
+                            ("tcp", "listening", "0.0.0.0", 3389, "0.0.0.0", 0, "svchost.exe", 1188),  # nosec B104 - sample data shown in the demo, nothing binds
                             ("tcp", "listening", "0.0.0.0", 445, "0.0.0.0", 0, "System", 4))]},
                     {"title": "Running processes", "truncated": False, "rows": [
                         {"start": day(2, hm), "process_pid": pid, "name": name, "command_line": cmd, "args": None, "process_parent_pid": ppid}
