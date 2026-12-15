@@ -31,6 +31,7 @@ const CasesList = lazy(() => import('./features/cases/CasesList'));
 const CaseDetail = lazy(() => import('./features/cases/CaseDetail'));
 const AlertsList = lazy(() => import('./features/alerts/AlertsList'));
 const SuppressionsList = lazy(() => import('./features/alerts/SuppressionsList'));
+const AlertsDashboard = lazy(() => import('./features/alerts/AlertsDashboard'));
 const RetentionList = lazy(() => import('./features/alerts/RetentionList'));
 const Portfolio = lazy(() => import('./features/portfolio/Portfolio'));
 const ArtifactsList = lazy(() => import('./features/artifacts/ArtifactsList'));
@@ -97,10 +98,12 @@ function App() {
                 <Route path="cases/:id" element={<CaseDetail />} />
                 <Route path="alerts" element={<HubLayout title="alerts" tabs={[
                   { label: 'Alerts', to: '/alerts', end: true },
+                  { label: 'Dashboard', to: '/alerts/dashboard' },
                   { label: 'Suppressions', to: '/alerts/suppressions' },
                   { label: 'Retention', to: '/alerts/retention' },
                 ]} />}>
                   <Route index element={<AlertsList />} />
+                  <Route path="dashboard" element={<AlertsDashboard />} />
                   <Route path="suppressions" element={<SuppressionsList />} />
                   <Route path="retention" element={<RetentionList />} />
                 </Route>

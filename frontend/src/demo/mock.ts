@@ -72,11 +72,15 @@ const SLA_STATES: Record<string, string[]> = { breached: ['breached'], at_risk: 
 const anyOf = (v: unknown) => (v == null ? null : (Array.isArray(v) ? v : [v]).map(String));
 const has = (q: unknown, ...fields: unknown[]) => fields.some((f) => String(f ?? '').toLowerCase().includes(String(q).toLowerCase()));
 const t = (v: unknown) => Date.parse(String(v));
+const pretriageAction = (a: Row) => (a.pretriage as { action?: string | null } | null | undefined)?.action ?? null;
 
 const LISTS: Record<string, (r: Row, p: P, me?: number) => boolean> = {
     '/alerts/': (a, p) => ['status', 'severity', 'source'].every((k) => p[k] == null || a[k] === p[k])
         && (p.received_from == null || t(a.created_at) >= t(p.received_from))
         && (p.received_before == null || t(a.created_at) < t(p.received_before))
+        && (p.kind == null || String(a.fingerprint ?? `${a.source}|${a.title}`.toLowerCase()) === p.kind)
+        && (p.device == null || a.device === p.device)
+        && (p.pretriage_action == null || (p.pretriage_action === 'any' ? !!pretriageAction(a) : pretriageAction(a) === p.pretriage_action))
         && (p.where == null || (JSON.parse(String(p.where)) as Cond[]).every((c) => condHolds(a, c))),
     '/cases/': (c, p, me) => {
         const id = String(p.q ?? '').trim().replace(/^#/, '');
@@ -140,7 +144,8 @@ function listPage(config: InternalAxiosRequestConfig, all: Row[], keep: (r: Row,
     const rows = all.filter((r) => keep(r, p, me));
     const sort = String(p.sort ?? '-created_at');
     const field = sort.replace(/^-/, '');
-    const key = (r: Row) => field === 'severity' ? SEV_RANK[String(r.severity)] ?? 9 : field === 'id' ? Number(r.id) : t(r[field]) || 0;
+    const key = (r: Row) => field === 'severity' ? SEV_RANK[String(r.severity)] ?? 9 : field === 'id' ? Number(r.id)
+        : field === 'priority' ? Number(r.priority ?? -1) : t(r[field]) || 0;
     // 'severity' = most severe first (rank ascending), dates and ids ascending; a leading '-' reverses.
     const dir = sort.startsWith('-') ? -1 : 1;
     rows.sort((x, y) => dir * (key(x) - key(y)) || Number(y.id) - Number(x.id));

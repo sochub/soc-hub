@@ -196,11 +196,31 @@ async def setup() -> tuple[int, str]:
             db.add(Alert(tenant_id=tid, source=a["source"], external_id=a["external_id"], title=a["title"], severity=a["severity"],
                          status="pending", payload=a["payload"], created_at=now - timedelta(minutes=a["minutes"])))
         await db.commit()
+        # Alert pre-triage in "score only": the queue shows priorities, verdicts and reasons, nothing is acted on.
+        from app.services import pretriage
+        t = (await db.execute(select(Tenant).where(Tenant.id == tid))).scalars().one()
+        t.alert_pretriage = {"mode": "score", "promote_at": 85, "dismiss_at": 90,
+                             "enabled_at": (now - timedelta(days=2)).isoformat()}
+        await db.commit()
+        await pretriage.stamp(db, tid, limit=5000)  # kind and device of every alert, for the alerts dashboard
+        await pretriage.sweep_tenant(db, tid, t.alert_pretriage, ai=_DemoVerdicts(), now=now)
         # The API only accepts tokens of a live server-side session.
         owner = (await db.execute(select(User).where(User.email == PEOPLE[0][1]))).scalars().one()
         row, _refresh = await sessions.create_session(db, owner, kind="web", amr="pwd", tenant_id=tid)
         await db.commit()
     return tid, issue_access_token(owner, tid, sid=row.id)
+
+
+class _DemoVerdicts:
+    """Stands in for the model while the fixtures are recorded (no model runs in the demo build)."""
+    _BY_SEVERITY = {"critical": ("malicious", "The alert data shows an attack technique and its result."),
+                    "high": ("malicious", "The alert data shows an attack technique in progress."),
+                    "medium": ("suspicious", "Nothing in the alert data shows why this would be expected."),
+                    "low": ("benign", "The alert data shows a routine job that finished normally.")}
+
+    async def pretriage_alert(self, data: dict) -> dict:
+        verdict, reason = self._BY_SEVERITY.get(data.get("severity"), ("suspicious", "Not enough to say it is expected."))
+        return {"verdict": verdict, "reason": reason}
 
 
 async def story(c: httpx.AsyncClient, tid: int) -> list[int]:
@@ -465,7 +485,8 @@ async def capture(c: httpx.AsyncClient, case_ids: list[int]) -> dict:
               "/tenants/current/security", "/tenants/current/guests", "/openapi.json",
               "/suppressions/", "/secrets/", "/ticketing/connection", "/ticketing/status", "/containment/policy", "/containment/actions",
               "/portfolio/", "/stats/team-insights", "/stats/analyst-workload",
-              "/ai/profile", "/cases/checklists", "/copilot/tools", "/device-evidence/settings"]  # workload: default range (this week)
+              "/ai/profile", "/cases/checklists", "/copilot/tools", "/device-evidence/settings",
+              "/alert-pretriage/settings", "/alerts/dashboard"]  # workload: default range (this week)
     per_case = ["/cases/{id}", "/artifacts/case/{id}", "/cases/{id}/tasks", "/cases/{id}/events", "/cases/{id}/assets",
                 "/cases/{id}/attachments", "/cases/{id}/follow", "/cases/{id}/report", "/audit-logs/case/{id}",
                 "/cases/{id}/report/charts/lifecycle.svg", "/cases/{id}/report/charts/timeline.svg", "/cases/{id}/ticket",
