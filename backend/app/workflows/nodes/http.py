@@ -380,7 +380,8 @@ async def _oauth_token(nctx: NodeContext, tenant, auth: dict, api_host: str) -> 
 
     # Redaction only (assertion and proofs); `used` names are what _log_secret_use logs.
     hide = dict(used)
-    dpop_key = ec.generate_private_key(ec.SECP256R1()) if dpop else None  # in memory, cached with the token
+    # ES256 proofs are signed with P-256 by definition (RFC 7518 section 3.4); the key lives in memory, cached with the token.
+    dpop_key = ec.generate_private_key(ec.SECP256R1()) if dpop else None  # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size
 
     async def post(nonce=None):
         headers = {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}
