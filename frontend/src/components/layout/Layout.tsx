@@ -120,6 +120,7 @@ export default function Layout() {
     // Breadcrumb: the nav label for the section, then the record id or sub-page.
     const parts = location.pathname.split('/').filter(Boolean);
     const navItem = ALL_NAV.find((i) => i.path !== '/' && location.pathname.startsWith(i.path));
+    const sentence = (c: string) => c.charAt(0).toUpperCase() + c.slice(1);
     const crumbs = parts.length === 0 ? ['Overview']
         : [navItem?.label ?? parts[0], ...parts.slice(1, 3).map((p) => (/^\d+$/.test(p) ? `#${p}` : CRUMB_LABELS[p] ?? p.replace(/[-_]/g, ' ')))];
     const orgInitials = (tenantName ?? 'sochub').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
@@ -284,9 +285,9 @@ export default function Layout() {
                         <nav aria-label="Breadcrumb" className="min-w-0">
                             <ol className="flex items-center gap-1.5 text-sm truncate">
                                 {crumbs.map((c, i) => (
-                                    <li key={i} className={cn('flex items-center gap-1.5 capitalize', i === crumbs.length - 1 ? 'text-fg font-medium' : 'text-fg-3')}>
+                                    <li key={i} className={cn('flex items-center gap-1.5', i === crumbs.length - 1 ? 'text-fg font-medium' : 'text-fg-3')}>
                                         {i > 0 && <span aria-hidden className="text-muted">/</span>}
-                                        {i === 0 && crumbs.length > 1 && navItem ? <Link to={navItem.path} className="hover:text-fg hover:underline underline-offset-2">{c}</Link> : <span className="num">{c}</span>}
+                                        {i === 0 && crumbs.length > 1 && navItem ? <Link to={navItem.path} className="hover:text-fg hover:underline underline-offset-2">{sentence(c)}</Link> : <span className="num">{sentence(c)}</span>}
                                     </li>
                                 ))}
                             </ol>
