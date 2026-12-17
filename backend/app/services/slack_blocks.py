@@ -187,6 +187,8 @@ HELP = ("*sochub commands*\n"
         "• `/sochub new [title]`: open the new-case form\n"
         "• `/sochub case <id>`: show a case with actions\n"
         "• `/sochub mine`: your open cases\n"
+        "• `/sochub alerts`: the pending alerts, only you see the list\n"
+        "• In the thread of an alert notification: `@sochub dismiss <note>`, `@sochub promote`, `@sochub promote to <case id>`\n"
         "• Message menu (⋯) → *Create sochub case*: turn any message into a case\n"
         "• The *Home* tab of this app lists your queue")
 

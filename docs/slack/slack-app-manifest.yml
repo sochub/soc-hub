@@ -21,7 +21,7 @@ features:
   slash_commands:
     - command: /sochub
       description: Create, find and work sochub cases
-      usage_hint: "new [title] | case <id> | mine | help"
+      usage_hint: "new [title] | case <id> | mine | alerts | help"
       should_escape: false
   shortcuts:
     - name: Create sochub case
@@ -40,6 +40,7 @@ oauth_config:
       - users:read          # resolve who clicked
       - users:read.email    # link Slack users to sochub users by email
       - commands            # /sochub
+      - app_mentions:read   # @sochub dismiss / promote in the thread of an alert notification
       - channels:manage     # public war rooms created before private rooms (legacy)
       - groups:write        # create private war-room channels and invite responders
       - groups:read         # look up private war-room channels
@@ -49,6 +50,7 @@ settings:
   event_subscriptions:
     bot_events:
       - app_home_opened
+      - app_mention         # alert triage from a thread
       - message.groups      # human messages in private war rooms (SOC-bot listening)
       - message.channels    # same, for legacy public war rooms
   interactivity:

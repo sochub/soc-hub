@@ -96,8 +96,9 @@ async def _scenario(monkeypatch):
                 r = await c.get(f"/api/v1/alerts/{id1}/similar")
                 assert r.status_code == 200 and [a["id"] for a in r.json()] == [id2], r.text
                 # d) bulk dismiss skips the foreign id
-                r = await c.post("/api/v1/alerts/bulk", json={"ids": [id1, idx], "action": "dismiss"})
+                r = await c.post("/api/v1/alerts/bulk", json={"ids": [id1, idx], "action": "dismiss", "reason": "lab scan"})
                 assert r.status_code == 200 and r.json() == {"updated": [id1], "skipped": [idx]}, r.text
+                assert (await c.get(f"/api/v1/alerts/{id1}")).json()["dismiss_reason"] == "lab scan"
                 # e) bulk promote
                 r = await c.post("/api/v1/alerts/bulk", json={"ids": [id2], "action": "promote", "case_id": cid})
                 assert r.status_code == 200 and r.json()["updated"] == [id2], r.text

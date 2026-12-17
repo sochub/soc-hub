@@ -10,8 +10,8 @@ export const ALERT_COLUMNS = [
     { key: 'created_at', label: 'Received' },
 ] as const;
 export type AlertColumnKey = typeof ALERT_COLUMNS[number]['key'];
-/** Always-visible columns: select, expand, title, actions. */
-export const FIXED_COLUMN_COUNT = 4;
+/** Always-visible columns: select, expand, id, title, actions. */
+export const FIXED_COLUMN_COUNT = 5;
 
 const ALL: AlertColumnKey[] = ALERT_COLUMNS.map(c => c.key);
 
