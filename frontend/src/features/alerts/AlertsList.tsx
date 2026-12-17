@@ -6,7 +6,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, X, CheckCircle, Bell
 import { Link, useSearchParams } from 'react-router-dom';
 import PromoteAlertModal from './PromoteAlertModal';
 import { AlertRuns } from '../automations/CaseAutomation';
-import { Button, Label, Select, SeverityStamp, Stamp, Skeleton, ErrorState, EmptyState, buttonClass, type Tone } from '../../components/ui';
+import { Button, Input, Label, Select, SeverityStamp, Stamp, Skeleton, ErrorState, EmptyState, buttonClass, type Tone } from '../../components/ui';
 import { BASE_FIELDS, FIELD_RE, OPS, describe, opLabel, payloadPaths, type Condition } from './conditions';
 import FieldPicker from './FieldPicker';
 import ValuePicker from './ValuePicker';
@@ -158,6 +158,36 @@ function PayloadFilterLinks({ payload, onPick }: { payload: unknown; onPick: (fi
     );
 }
 
+/** Dismiss one alert or the selection. The note is optional: Enter in the empty field dismisses straight away. */
+function DismissModal({ ids, onClose, onDone }: { ids: number[]; onClose: () => void; onDone: () => void }) {
+    const qc = useQueryClient();
+    const [note, setNote] = useState('');
+    const many = ids.length > 1;
+    const dismiss = useMutation({
+        mutationFn: async () => {
+            const reason = note.trim() || undefined;
+            return many ? api.post('/alerts/bulk', { ids, action: 'dismiss', reason }) : api.post(`/alerts/${ids[0]}/dismiss`, { reason });
+        },
+        onSuccess: () => { qc.invalidateQueries({ queryKey: ['alerts'] }); onDone(); },
+    });
+    return (
+        <Modal open onClose={onClose} size="md" title={many ? `Dismiss ${ids.length} alerts` : `Dismiss alert #${ids[0]}`}>
+            <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); dismiss.mutate(); }}>
+                <div>
+                    <Label htmlFor="dismiss-note">Note (optional)</Label>
+                    <Input id="dismiss-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000}
+                        placeholder="Why this is not worth a case" />
+                </div>
+                {dismiss.isError && <p role="alert" className="text-sm text-severity-critical">{apiErrorMessage(dismiss.error, 'Could not dismiss.')}</p>}
+                <div className="flex justify-end gap-2">
+                    <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+                    <Button type="submit" disabled={dismiss.isPending}>Dismiss</Button>
+                </div>
+            </form>
+        </Modal>
+    );
+}
+
 /** One alert by id (GET /alerts/{id}), wherever it sits in the list: similar-alert links open here. */
 function AlertDetailModal({ alertId, onOpen, onClose }: { alertId: number; onOpen: (id: number) => void; onClose: () => void }) {
     const { data: a, isLoading, isError, error } = useQuery<Alert>({
@@ -180,6 +210,7 @@ function AlertDetailModal({ alertId, onOpen, onClose }: { alertId: number; onOpe
                         {a.case_id && <Link to={`/cases/${a.case_id}`} className="text-xs text-accent hover:underline">Case #{a.case_id}</Link>}
                     </div>
                     <p className="font-medium text-fg">{a.title}</p>
+                    {a.status === 'dismissed' && a.dismiss_reason && !a.pretriage?.action && <p className="text-xs text-fg-2">Dismissed: {a.dismiss_reason}</p>}
                     <PretriageDetails a={a} />
                     <SimilarAlerts alertId={a.id} onOpen={onOpen} />
                     <AlertRuns alertId={a.id} />
@@ -232,7 +263,7 @@ export default function AlertsList() {
     const [bulkPromote, setBulkPromote] = useState(false);
     const [expanded, setExpanded] = useState<number | null>(null);
     const [promoting, setPromoting] = useState<Alert | null>(null);
-    const [viewing, setViewing] = useState<number | null>(null);
+    const [dismissing, setDismissing] = useState<number[] | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
     const canAct = useCanRun();  // promote/dismiss/suppress need analyst or admin
     const cols = useAlertColumns();
@@ -274,25 +305,11 @@ export default function AlertsList() {
     const overshot = !!result && result.items.length === 0 && result.total > 0 && page > lastPage;
     useEffect(() => { if (overshot) setPage(lastPage); });
 
-    const dismiss = useMutation({
-        mutationFn: async (id: number) => (await api.post(`/alerts/${id}/dismiss`)).data,
-        onMutate: () => setActionError(null),
-        onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts'] }),
-        onError: (e) => setActionError(apiErrorMessage(e, 'Could not dismiss the alert.')),
-    });
-
     const reopen = useMutation({
         mutationFn: async (id: number) => (await api.post(`/alerts/${id}/reopen`)).data,
         onMutate: () => setActionError(null),
         onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts'] }),
         onError: (e) => setActionError(apiErrorMessage(e, 'Could not reopen the alert.')),
-    });
-
-    const bulkDismiss = useMutation({
-        mutationFn: async (ids: number[]) => (await api.post('/alerts/bulk', { ids, action: 'dismiss' })).data,
-        onMutate: () => setActionError(null),
-        onSuccess: () => { setSelected(new Set()); qc.invalidateQueries({ queryKey: ['alerts'] }); },
-        onError: (e) => setActionError(apiErrorMessage(e, 'Could not dismiss the selected alerts.')),
     });
 
     const selectedIds = filtered.filter(a => selected.has(a.id)).map(a => a.id);
@@ -309,7 +326,14 @@ export default function AlertsList() {
             {label}{sort.key === key && (sort.dir === -1 ? <ChevronDown size={12} /> : <ChevronUp size={12} />)}
         </button>
     );
-    const openAlert = (id: number) => setViewing(id);
+    // The open alert lives in the URL (?alert=12), so a link to an alert opens it and the address can be shared.
+    const viewing = /^\d+$/.test(sp.get('alert') ?? '') ? Number(sp.get('alert')) : null;
+    const setViewing = (id: number | null) => setSp(prev => {
+        const p = new URLSearchParams(prev);
+        if (id === null) p.delete('alert'); else p.set('alert', String(id));
+        return p;
+    });
+    const openAlert = setViewing;
 
     const filtersActive = statusFilter !== 'pending' || severityFilter !== 'all' || sourceFilter !== 'all'
         || pretriageFilter !== 'all' || !!kindFilter || !!deviceFilter || conds.length > 0 || timeActive;
@@ -334,7 +358,7 @@ export default function AlertsList() {
     ) : a.status === 'pending' ? (
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-1">
             <Button size="sm" onClick={() => setPromoting(a)}><CheckCircle size={12} aria-hidden />Promote</Button>
-            <Button size="sm" variant="ghost" disabled={dismiss.isPending && dismiss.variables === a.id} onClick={() => dismiss.mutate(a.id)} aria-label="Dismiss" title="Dismiss"><X size={12} aria-hidden /><span className={cn(scored && 'sm:hidden 2xl:inline')}>Dismiss</span></Button>
+            <Button size="sm" variant="ghost" onClick={() => setDismissing([a.id])} aria-label="Dismiss" title="Dismiss, with an optional note"><X size={12} aria-hidden /><span className={cn(scored && 'sm:hidden 2xl:inline')}>Dismiss</span></Button>
             {suppressLink(a.id)}
         </div>
     ) : a.case_id ? (
@@ -425,7 +449,7 @@ export default function AlertsList() {
                 <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md border border-line bg-raised text-sm">
                     <span className="text-fg-2 num">{selectedIds.length} selected</span>
                     <Button size="sm" onClick={() => setBulkPromote(true)}><CheckCircle size={12} aria-hidden />Promote selected…</Button>
-                    <Button size="sm" variant="secondary" disabled={bulkDismiss.isPending} onClick={() => bulkDismiss.mutate(selectedIds)}><X size={12} aria-hidden />Dismiss selected</Button>
+                    <Button size="sm" variant="secondary" onClick={() => setDismissing(selectedIds)}><X size={12} aria-hidden />Dismiss selected…</Button>
                     <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setSelected(new Set())}>Clear</Button>
                 </div>
             )}
@@ -447,6 +471,7 @@ export default function AlertsList() {
                                     onChange={() => setSelected(allSelected ? new Set() : new Set(filtered.map(a => a.id)))} />}
                             </th>
                             <th className="px-3 py-2 w-8"><span className="sr-only">Details</span></th>
+                            <th className="pl-1 pr-2 py-2 w-16">ID</th>
                             {scored && <>
                                 <th className="hidden sm:table-cell pl-3 pr-2 py-2 w-20">{sortHeader('priority', 'Priority')}</th>
                                 <th className="hidden sm:table-cell px-2 py-2 w-28">Verdict</th>
@@ -479,6 +504,10 @@ export default function AlertsList() {
                                             aria-expanded={expanded === a.id} aria-label={`${expanded === a.id ? 'Hide' : 'Show'} details for alert ${a.id}`}>
                                             {expanded === a.id ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                                         </button>
+                                    </td>
+                                    <td className="pl-1 pr-2 py-2.5">
+                                        <Link to={`/alerts?alert=${a.id}`} onClick={(e) => { e.preventDefault(); openAlert(a.id); }}
+                                            title="Open this alert" className="num text-xs text-fg-2 hover:text-accent hover:underline">#{a.id}</Link>
                                     </td>
                                     {scored && <>
                                         <td className="hidden sm:table-cell pl-3 pr-2 py-2.5 num text-sm text-fg" title={a.pretriage?.reasons.join('\n')}>
@@ -546,6 +575,8 @@ export default function AlertsList() {
 
             {viewing !== null && <AlertDetailModal alertId={viewing} onOpen={setViewing} onClose={() => setViewing(null)} />}
             {promoting && <PromoteAlertModal alert={promoting} onClose={() => setPromoting(null)} />}
+            {dismissing && <DismissModal ids={dismissing} onClose={() => setDismissing(null)}
+                onDone={() => { if (dismissing.length > 1) setSelected(new Set()); setDismissing(null); }} />}
             {bulkPromote && selectedIds.length > 0 && (
                 <PromoteAlertModal alert={filtered.find(a => a.id === selectedIds[0])!} ids={selectedIds}
                     onClose={() => setBulkPromote(false)} />

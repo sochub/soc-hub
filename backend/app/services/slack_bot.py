@@ -97,6 +97,9 @@ async def handle_command(db, integ: SlackIntegration, form: dict) -> dict:
             return _ephemeral("Usage: `/sochub case <id>` (case not found in this tenant).")
         names = await _names(db, [case.owner_id])
         return _ephemeral(ui.card_text(case), ui.case_card(case, names.get(case.owner_id)))
+    if verb == "alerts":
+        from app.services.slack_alerts import pending_text
+        return _ephemeral(await pending_text(db, tid))
     if verb == "mine":
         cases = (await db.execute(select(Case).where(Case.tenant_id == tid, Case.owner_id == user.id,
                                                      Case.status.in_(_OPEN)).order_by(Case.id.desc()).limit(10))).scalars().all()
@@ -532,6 +535,9 @@ def dispatch_event(integ: SlackIntegration, payload: dict) -> None:
     event = payload.get("event") or {}
     if event.get("type") == "app_home_opened" and event.get("tab") == "home" and event.get("user"):
         slack_home_task.delay(integ.tenant_id, event["user"])
+    elif event.get("type") == "app_mention":  # alert triage in the thread of an alert notification
+        from app.tasks.slack import slack_mention_task
+        slack_mention_task.delay(integ.tenant_id, {k: event.get(k) for k in ("channel", "ts", "thread_ts", "user", "text", "bot_id")})
     elif _is_listenable_message(event):
         from app.tasks.war_room import war_room_message_task
         war_room_message_task.delay(integ.tenant_id, {k: event.get(k) for k in ("channel", "ts", "thread_ts", "user", "text")})

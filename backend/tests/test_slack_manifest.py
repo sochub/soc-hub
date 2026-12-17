@@ -17,3 +17,4 @@ def test_manifest_has_war_room_scopes_and_events():
     assert {"groups:write", "groups:read", "groups:history", "channels:history",
             "users:read", "users:read.email"} <= scopes
     assert {"message.groups", "message.channels"} <= events
+    assert "app_mentions:read" in scopes and "app_mention" in events  # alert triage from a thread

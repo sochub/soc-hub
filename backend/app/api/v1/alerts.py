@@ -299,7 +299,7 @@ async def bulk_alerts(
         if case:
             await alert_service.promote_alert(db, alert=alert, case=case, user_id=current_user.id)
         else:
-            await alert_service.dismiss_alert(db, alert=alert, user_id=current_user.id, bulk=True)
+            await alert_service.dismiss_alert(db, alert=alert, user_id=current_user.id, reason=body.reason, bulk=True)
     await db.commit()
     if case:
         for alert in alerts:

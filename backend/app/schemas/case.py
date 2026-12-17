@@ -78,6 +78,7 @@ class AlertBulk(BaseModel):
     ids: List[int] = Field(..., min_length=1, max_length=500)
     action: Literal["dismiss", "promote"]
     case_id: Optional[int] = None
+    reason: Optional[str] = Field(None, max_length=1000)  # dismiss only: the note kept on each alert
 
 class Alert(AlertBase):
     id: int
