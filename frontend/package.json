@@ -19,7 +19,7 @@
     "@xyflow/react": "^13.0.3",
     "axios": "^1.22.0",
     "clsx": "^2.1.1",
-    "framer-motion": "^14.14.0",
+    "framer-motion": "^15.0.2",
     "lucide-react": "^1.87.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
