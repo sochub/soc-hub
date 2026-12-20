@@ -1,11 +1,12 @@
 # Wazuh integrations
 
-Both templates read from the **Wazuh indexer** (port 9200) with one read-only user. Neither talks to the Wazuh
-manager API or to an agent, and neither changes anything in Wazuh.
+The templates read from the **Wazuh indexer** (port 9200) with one read-only user. None talks to the Wazuh
+manager API or to an agent, and none changes anything in Wazuh.
 
 | Template | Kind | Trigger | What it does |
 |---|---|---|---|
-| `wazuh-alerts-pull` | ingest | schedule `*/5 * * * *` | Wazuh alerts at or above a rule level → one pending alert each |
+| `wazuh-alerts-pull` | ingest | schedule `*/5 * * * *` | Wazuh 4.x alerts at or above a rule level → one pending alert each |
+| `wazuh5-findings-pull` | ingest | schedule `*/5 * * * *` | Wazuh 5.x findings at or above a rule level → one pending alert each ([below](#wazuh-5-findings-pull)) |
 | `device-evidence-wazuh` | triage | manual, for a case asset | The agent's open vulnerabilities, ports, processes and users → evidence on the asset |
 
 ## Setup
@@ -45,6 +46,41 @@ trusted certificate, delete the `ca_cert` line from each HTTP step and skip that
 **Limit**: one page of 500 per run. More than 500 matching alerts in five minutes are cut off, newest first to go,
 so choose a level that stays under it. Install `generic-alerts-to-case` (or your own triage workflow with a
 condition `source equals wazuh`) to turn the alerts into cases.
+
+## Wazuh 5 findings pull
+
+Wazuh 5 has no `wazuh-alerts-*`: detections are **findings** in the data streams `wazuh-findings-v5-<category>`, with
+levels as words. `wazuh-alerts-pull` finds nothing there; use `wazuh5-findings-pull`. Setup as above, with these
+differences:
+
+- **Role**: `read` on `wazuh-findings-v5-*` and `.ds-wazuh-findings-v5-*` (the data streams' backing indices).
+- **Reach**: Wazuh 5 binds the indexer to `127.0.0.1`. Add the server's LAN address to `network.host` in
+  `/etc/wazuh-indexer/opensearch.yml` and open 9200 to the soc-hub server only.
+- **Host name**: the allowlist takes DNS names, not IP addresses, and the certificate's host name is checked. The
+  indexer certificate of a Wazuh 5 install names the node and its IP address; if it has no DNS name you can resolve,
+  reissue it with one from the indexer's own CA (`/etc/wazuh-indexer/ca/`), same key and subject (the subject is in
+  `plugins.security.nodes_dn`). A host name without DNS can be given to the `worker` service with `extra_hosts`.
+- **Root certificate**: `/etc/wazuh-indexer/certs/root-ca.pem`. Pasted into the one-line secret field it loses its
+  line breaks; the HTTP step rebuilds them.
+
+`POST /wazuh-findings-v5-*/_search?size=100`: findings with `@timestamp` since the last successful run and
+`wazuh.rule.level` at or above `WAZUH_MIN_LEVEL` (`informational`, `low`, `medium`, `high`, `critical`; anything
+else means `medium`), oldest first, paged with `from` (5 pages).
+
+| Alert field | From |
+|---|---|
+| source | `wazuh` |
+| external id | the Wazuh document `_id` |
+| title | `wazuh.rule.title (agent)`: `wazuh.agent.name`, else `host.name` |
+| severity | `wazuh.rule.level`; `informational` becomes low |
+| payload | the finding without `event.original` and the agent's host inventory (pages stay under the 1 MB answer limit), plus `wazuh_url`: the finding in the Wazuh dashboard (`https://WAZUH_DASHBOARD_HOST/app/discover#/doc/wazuh-findings-v5*/<index>?id=<id>`) |
+
+**Limit**: 500 findings per run. When more matched, the first 500 are created and one high alert *Wazuh findings
+pull incomplete* says how many matched since when; the rest stays in Wazuh. Vulnerability detection findings
+(`wazuh.integration.name: wazuh-vd`) come in at their CVE severity and can be many after a scan; exclude them in the
+query (`must_not`) if they are handled elsewhere.
+
+Verified against Wazuh 5.0.0 (single-node install) with a Windows Server 2025 agent.
 
 ## Device evidence
 
