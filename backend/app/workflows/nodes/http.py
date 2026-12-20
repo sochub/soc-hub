@@ -44,11 +44,28 @@ for _name in ("httpx", "httpcore", "botocore"):
     logging.getLogger(_name).setLevel(logging.WARNING)
 
 
+_PEM_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----(.*?)-----END \1-----", re.S)
+
+
+def _pem_lines(pem: str) -> str:
+    """The PEM blocks of pem with their line breaks rebuilt. The secret value field is a single-line input, so a
+    root pasted there arrives with its newlines gone (or turned into spaces), which OpenSSL cannot read."""
+    blocks = _PEM_BLOCK.findall(pem)
+    if not blocks:
+        return pem
+    out = []
+    for label, body in blocks:
+        b64 = re.sub(r"\s+", "", body)
+        out.append(f"-----BEGIN {label}-----\n" + "\n".join(b64[i:i + 64] for i in range(0, len(b64), 64))
+                   + f"\n-----END {label}-----\n")
+    return "".join(out)
+
+
 def trust_ca(pem: str) -> ssl.SSLContext:
     """A context that trusts the public authorities plus one private root. The chain and the host name are still
     verified. Strict RFC 5280 checking (Python 3.13's default) is off for it: the root that Wazuh's own
     certificate tool generates has no key usage extension, and strict mode rejects every such install."""
-    ctx = ssl.create_default_context(cadata=pem)
+    ctx = ssl.create_default_context(cadata=_pem_lines(pem))
     ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
     return ctx
 
