@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useRememberedFilters } from '../../lib/rememberFilters';
 import { Bookmark, BookmarkCheck, CheckCheck, Crosshair, ExternalLink, FolderPlus, Search, Send, Sparkles, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { apiErrorMessage } from '../../api/errors';
@@ -12,6 +13,8 @@ import { Badge, Button, EmptyState, ErrorState, Input, Label, PageHeader, Pager,
 import { formatDateTime } from '../../utils/datetime';
 import { useMyTimezone } from '../../utils/useMyTimezone';
 import { relativeTime } from '../notifications/api';
+
+const BRIEF_FILTER_KEYS = ['kind', 'source', 'cve', 'q', 'unread', 'saved', 'matched'] as const;
 
 type Kind = 'vulnerability' | 'incident' | 'news';
 interface AiBrief { status: 'ready' | 'failed'; what_happened: string | null; why_it_matters: string | null; lessons: string[]; model: string | null; created_at: string | null }
@@ -290,6 +293,7 @@ function BriefList({ canBrief, correlate }: { canBrief: boolean; correlate: bool
     const qc = useQueryClient();
     const tz = useMyTimezone();
     const [sp, setSp] = useSearchParams();
+    useRememberedFilters('briefs', BRIEF_FILTER_KEYS);
     const kind = sp.get('kind') ?? '';
     const source = sp.get('source') ?? '';
     const cve = sp.get('cve') ?? '';

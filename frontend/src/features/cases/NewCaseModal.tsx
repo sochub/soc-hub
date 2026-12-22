@@ -100,13 +100,13 @@ export default function NewCaseModal({ show, onClose, onSubmit, isSubmitting }: 
                 <button
                     onClick={() => setStep(step === 'basic' ? 'artifacts' : 'review')}
                     disabled={step === 'basic' && (!caseData.title || !caseData.description)}
-                    className={btnPrimary}
+                    className={`${btnPrimary} min-w-32 justify-center`}
                 >
                     Next
                     <ChevronRight size={16} />
                 </button>
             ) : (
-                <button onClick={handleSubmit} disabled={isSubmitting} className={btnPrimary}>
+                <button onClick={handleSubmit} disabled={isSubmitting} className={`${btnPrimary} min-w-32 justify-center`}>
                     {isSubmitting ? 'Creating…' : 'Create case'}
                 </button>
             )}
@@ -114,7 +114,7 @@ export default function NewCaseModal({ show, onClose, onSubmit, isSubmitting }: 
     );
 
     return (
-        <Modal open={show} onClose={handleClose} title="New case" size="lg" footer={footer}>
+        <Modal open={show} onClose={handleClose} title="New case" size="lg" footer={footer} dismissOnBackdrop={false}>
             {/* Step Indicator */}
             <div className="flex items-center justify-between mb-8">
                 {steps.map((s, index) => (
@@ -138,7 +138,8 @@ export default function NewCaseModal({ show, onClose, onSubmit, isSubmitting }: 
             </div>
 
             {/* Step Content */}
-            <div className="min-h-[300px]">
+            {/* One height for every step, scrolling inside: the dialog and its Back / Next buttons never move. */}
+            <div className="h-[min(30rem,55vh)] overflow-y-auto pr-1">
                 <AnimatePresence mode="wait">
                     {step === 'basic' && (
                         <motion.div

@@ -4,6 +4,7 @@ import { api } from '../../api/client';
 import { cn } from '../../lib/utils';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, X, CheckCircle, BellOff, ListFilter, RotateCcw } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useRememberedFilters } from '../../lib/rememberFilters';
 import PromoteAlertModal from './PromoteAlertModal';
 import { AlertRuns } from '../automations/CaseAutomation';
 import { Button, Input, Label, Select, SeverityStamp, Stamp, Skeleton, ErrorState, EmptyState, buttonClass, type Tone } from '../../components/ui';
@@ -17,6 +18,8 @@ import ColumnsMenu from './ColumnsMenu';
 import Modal from '../../components/layout/Modal';
 import { useCanRun } from '../enrichment/useCanRun';
 import { apiErrorMessage } from '../../api/errors';
+
+const ALERT_FILTER_KEYS = ['status', 'severity', 'source', 'kind', 'device', 'pretriage', 'where', 'from', 'to', 'range', 'size', 'refresh'] as const;
 
 interface Alert {
     id: number;
@@ -225,6 +228,7 @@ export default function AlertsList() {
     const qc = useQueryClient();
     // Filters, page and page size live in the URL so dashboard widgets can deep-link a pre-filtered view.
     const [sp, setSp] = useSearchParams();
+    useRememberedFilters('alerts', ALERT_FILTER_KEYS);
     const statusFilter = sp.get('status') ?? 'pending';
     const severityFilter = sp.get('severity') ?? 'all';
     const sourceFilter = sp.get('source') ?? 'all';
