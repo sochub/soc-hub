@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useRememberedFilters } from '../../lib/rememberFilters';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { ArrowDownRight, ArrowUpRight, ChevronRight } from 'lucide-react';
 import { api } from '../../api/client';
@@ -8,6 +9,8 @@ import { cn } from '../../lib/utils';
 import { Card, CardHeader, CardTitle, CardContent, ErrorState, Select, SeverityStamp, Skeleton, SEVERITY_ORDER, TONE_VAR, severityTone } from '../../components/ui';
 import TimeRangePicker from './TimeRangePicker';
 import { RANGE_RE, rangeStart } from './timeRange';
+
+const DASHBOARD_FILTER_KEYS = ['range', 'from', 'to', 'source', 'severity', 'refresh'] as const;
 
 interface Row { count: number; high: number; pending: number }
 interface DashboardData {
@@ -88,6 +91,7 @@ function Ranked({ rows, empty }: { rows: { key: string; label: React.ReactNode; 
 export default function AlertsDashboard() {
     const navigate = useNavigate();
     const [sp, setSp] = useSearchParams();
+    useRememberedFilters('alerts-dashboard', DASHBOARD_FILTER_KEYS);
     const from = sp.get('from') ?? '', to = sp.get('to') ?? '';
     const range = RANGE_RE.test(sp.get('range') ?? '') ? sp.get('range')! : (from || to ? '' : '24h');
     const source = sp.get('source') ?? 'all', severity = sp.get('severity') ?? 'all';
