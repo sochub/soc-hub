@@ -20,6 +20,49 @@ the incident report PDF, `PUT /api/v1/cases/{id}`, the `update_case` and `get_ca
 (every change, with the old and new value). The case list filters on `source`, `root_cause` and `avoidable`
 (`not_set` finds cases still missing a root cause or an avoidable answer). The choices come from `GET /api/v1/cases/closure-options`.
 
+## Reports
+
+**Reports** in the sidebar holds pages you put together yourself from widgets: figures, charts and tables about
+cases and alerts, for a period you choose, on screen and as a PDF with the organization's report branding.
+Everyone in the organization can open a report and export it; admins create, edit and delete them.
+
+**Building one.** *New report* opens an empty page in edit mode, and *Use this template* starts from the built-in
+**Leadership report**. In edit mode the widget list is on the left: drag a widget onto the page (or click it to add
+it at the end), drag widgets to reorder them (the arrows do the same from the keyboard), switch each between half
+and full width, open its settings, or remove it. Nothing changes for other people until you **Save**.
+
+**Period.** Last month, this month, last or this quarter, the last 7 or 30 days, or custom dates (whole UTC days).
+Figures are shown next to the period of the same length before it. The period chosen is saved with the report.
+
+| Widgets | What they show |
+|---|---|
+| Outcomes | Median detected to contained and detected to recovered, avoidable rate, found proactively, false positive rate, SLA met, top root causes (a **repeat** is a root cause on more than one case), how incidents were found |
+| Cases | Opened, closed, open backlog, time to acknowledge and to resolve, opened against closed over time, by severity, by outcome, backlog by age |
+| Alerts | Received, over time, by source, by severity, noisiest detections and devices, suppression rules that matched |
+| Custom | **Trend**: one figure over the last 2 to 12 periods of the same length. **Custom chart**: cases or alerts counted by a field you pick (status, severity, source, outcome, root cause, avoidable, device, or by day, week or month), as bars or a pie, with optional filters. **Custom table**: a list of cases or alerts with the columns you pick, up to 50 rows |
+| Layout | Heading, text, divider |
+
+How the outcome figures are counted:
+
+- **Detected to contained / recovered**: median over cases whose *contained* / *recovered* milestone falls in the
+  period and that have a *detected* time at or before it.
+- **Avoidable**: cases answered *yes*, out of cases answered *yes* or *no*. *Unknown* and unanswered are shown
+  beside it, not counted.
+- **Found proactively**: cases closed in the period whose **Source** is threat hunt or security brief.
+- **False positives**: out of cases closed with an outcome other than *unknown*.
+- **SLA met**: cases closed in the period without a response or resolution SLA breach.
+
+An outcome figure opens the list of cases behind it, and rows of a custom table link to the case or alert. No
+widget ranks analysts. The figures depend on what people record: the incident milestones on a case and its
+[closure details](#case-closure-details). The custom widgets read a fixed list of fields; they cannot run a query
+of their own.
+
+API: `GET/POST /api/v1/reports/`, `GET/PUT/DELETE /api/v1/reports/{id}`, `GET /api/v1/reports/widgets` (the
+catalog and templates), `POST /api/v1/reports/data` (the data of a set of widgets for a period),
+`GET /api/v1/reports/cases?metric=` and `GET /api/v1/reports/{id}/pdf`. The leadership figures alone are also at
+`GET /api/v1/stats/leadership-report` (admins). Open post-incident actions will become a widget when that feature
+exists.
+
 ## Investigation checklists
 
 A short list of questions per incident type that should be answered before a verdict means much. Built-in lists:
