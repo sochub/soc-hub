@@ -41,7 +41,7 @@ interface Alert {
 interface Pretriage {
     verdict: 'malicious' | 'suspicious' | 'benign' | null;
     confidence: number;
-    reasons: string[];
+    reasons?: string[];  // absent on an alert that was reopened before it was ever scored: the record is only { reopened }
     proposed: 'promote' | 'dismiss' | null;
     action: 'promoted' | 'dismissed' | null;
     model_status?: string;
@@ -66,7 +66,7 @@ function PretriageDetails({ a }: { a: Alert }) {
                 {p.model_status === 'unavailable' && <span className="text-fg-3">the model was not available</span>}
                 {did && <span className="text-fg">{did}</span>}
             </p>
-            {p.reasons.length > 0 && <ul className="mt-1.5 list-disc pl-5 text-xs text-fg-2 space-y-0.5">{p.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+            {!!p.reasons?.length && <ul className="mt-1.5 list-disc pl-5 text-xs text-fg-2 space-y-0.5">{p.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
         </div>
     );
 }
@@ -514,7 +514,7 @@ export default function AlertsList() {
                                             title="Open this alert" className="num text-xs text-fg-2 hover:text-accent hover:underline">#{a.id}</Link>
                                     </td>
                                     {scored && <>
-                                        <td className="hidden sm:table-cell pl-3 pr-2 py-2.5 num text-sm text-fg" title={a.pretriage?.reasons.join('\n')}>
+                                        <td className="hidden sm:table-cell pl-3 pr-2 py-2.5 num text-sm text-fg" title={a.pretriage?.reasons?.join('\n')}>
                                             {a.priority ?? <span className="text-fg-3">—</span>}
                                         </td>
                                         <td className="hidden sm:table-cell px-2 py-2.5">
