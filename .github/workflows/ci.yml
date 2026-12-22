@@ -129,4 +129,7 @@ jobs:
           /tmp/app/bin/pip install -r backend/requirements.txt
           /tmp/app/bin/pip install --no-deps -r backend/requirements-overrides.txt
           /tmp/app/bin/pip install pip-audit
-          /tmp/app/bin/pip-audit
+          # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940), Pillow 13.0.0: ImageMath divide/modulo crash on a crafted
+          # image. No fixed release exists yet (13.0.0 is the latest, 2026-12-22) and nothing here calls ImageMath:
+          # the app only uses Image and ImageOps (app/services/avatars.py). Remove the ignore once Pillow ships a fix.
+          /tmp/app/bin/pip-audit --ignore-vuln GHSA-rr9w-vmjp-9cg9
