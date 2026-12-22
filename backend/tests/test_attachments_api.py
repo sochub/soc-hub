@@ -109,14 +109,14 @@ async def _scenario(monkeypatch, caplog, tmp_path):
                 att1 = a1["id"]
 
                 # b) list: max_upload_mb plus items newest first
-                # d) a raw CR/LF filename is rejected by the multipart parser before the handler (httpx would
-                #    percent-encode it, so the body is built by hand); a raw LF reaches the handler and is stripped
+                # d) a raw CR/LF or bare LF in the filename is rejected by the multipart parser before the handler
+                #    (httpx would percent-encode it, so the body is built by hand): no row, no log line
                 n_rows = await rows()
-                r = await call("POST", base, content=_raw_multipart(b"a\r\nb.txt", b"second"),
-                               headers={"content-type": "multipart/form-data; boundary=B"})
-                assert r.status_code == 400 and await rows() == n_rows, f"d raw CRLF {r.status_code} {r.text}"
-                r = await call("POST", base, "upload", "ok", content=_raw_multipart(b"a\nb.txt", b"second"),
-                               headers={"content-type": "multipart/form-data; boundary=B"})
+                for raw in (b"a\r\nb.txt", b"a\nb.txt"):
+                    r = await call("POST", base, content=_raw_multipart(raw, b"second"),
+                                   headers={"content-type": "multipart/form-data; boundary=B"})
+                    assert r.status_code == 400 and await rows() == n_rows, f"d raw {raw!r} {r.status_code} {r.text}"
+                r = await call("POST", base, "upload", "ok", files={"file": ("ab.txt", b"second", "text/plain")})
                 assert r.status_code == 201 and r.json()["filename"] == "ab.txt", f"b/d upload {r.text}"
                 att2 = r.json()["id"]
                 r = await call("GET", base)

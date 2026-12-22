@@ -20,10 +20,12 @@ interface ModalProps {
     title: ReactNode;
     size?: keyof typeof SIZES;
     footer?: ReactNode;
+    /** false for forms that are costly to lose: a click outside the dialog does not close it (Escape, X and Cancel do). */
+    dismissOnBackdrop?: boolean;
     children: ReactNode;
 }
 
-export default function Modal({ open, onClose, title, size = 'lg', footer, children }: ModalProps) {
+export default function Modal({ open, onClose, title, size = 'lg', footer, dismissOnBackdrop = true, children }: ModalProps) {
     const titleId = useId();
     const panelRef = useRef<HTMLDivElement>(null);
     const onCloseRef = useRef(onClose);
@@ -50,7 +52,7 @@ export default function Modal({ open, onClose, title, size = 'lg', footer, child
                 <motion.div
                     initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}
                     className="fixed inset-0 z-100 bg-fg/40 flex items-start sm:items-center justify-center p-4 overflow-y-auto"
-                    onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+                    onMouseDown={(e) => { if (dismissOnBackdrop && e.target === e.currentTarget) onClose(); }}
                 >
                     <div
                         ref={panelRef}

@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { DEMO } from '../demo';
 import { queryClient } from './queryClient';
+import { forgetFilters } from '../lib/rememberFilters';
 
 // The session token lives in an HttpOnly cookie the browser sends on its own; page scripts never see it.
 // X-Requested-With is the CSRF header the API requires on cookie-authenticated writes.
@@ -21,7 +22,7 @@ try { localStorage.removeItem('token'); } catch { /* sessions from before the co
 export const session = {
     active: () => { if (DEMO) return true; try { return localStorage.getItem(FLAG) === '1'; } catch { return false; } },
     mark: () => { queryClient.clear(); try { localStorage.setItem(FLAG, '1'); } catch { /* private mode */ } },
-    clear: () => { queryClient.clear(); try { localStorage.removeItem(FLAG); } catch { /* private mode */ } },
+    clear: () => { queryClient.clear(); forgetFilters(); try { localStorage.removeItem(FLAG); } catch { /* private mode */ } },
 };
 
 // Event-based auth expiry so React Router can handle navigation

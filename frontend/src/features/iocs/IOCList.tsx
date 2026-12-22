@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useRememberedFilters } from '../../lib/rememberFilters';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { ChevronDown, ChevronRight, Plus, Send, Trash2, X } from 'lucide-react';
@@ -9,6 +10,8 @@ import { useCanRun } from '../enrichment/useCanRun';
 import { Button, Input, Pager, SeverityStamp, Stamp, Skeleton, ErrorState, EmptyState, useConfirm, verdictTone, tlpTone, TONE_VAR, type Tone } from '../../components/ui';
 import { getPage, showingText } from '../../api/paging';
 import Modal, { modalInput, modalLabel, btnPrimary, btnSecondary } from '../../components/layout/Modal';
+
+const LIST_FILTER_KEYS = ['q', 'type'] as const;
 
 const PAGE_SIZE = 100;
 
@@ -47,6 +50,7 @@ const defaultForm = {
 export default function IOCList() {
     const queryClient = useQueryClient();
     const [searchParams, setSearchParams] = useSearchParams();
+    useRememberedFilters('iocs', LIST_FILTER_KEYS);
     const [showModal, setShowModal] = useState(false);
     const [form, setForm] = useState(defaultForm);
     const [openId, setOpenId] = useState<number | null>(null);
