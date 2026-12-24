@@ -1,6 +1,6 @@
-fastapi[all]==0.168.1
+fastapi[all]==0.168.2
 python-multipart==0.0.37  # pinned: 0.0.35+ rejects a bare LF in a part header (tests/test_attachments_api.py relies on it)
-uvicorn[standard]==0.57.0
+uvicorn[standard]==0.58.0
 sqlalchemy[asyncio]==2.1.10
 asyncpg==0.32.0
 pydantic-settings==2.16.4
@@ -14,9 +14,9 @@ redis==8.2.1
 celery==5.7.0
 python3-saml==1.16.0
 jinja2==3.1.6
-litellm==1.113.5
-boto3==1.45.0
-google-auth==2.63.6
+litellm==1.114.0
+boto3==1.45.2
+google-auth==2.63.7
 pyzipper==0.4.0
 weasyprint==70.0
 pillow==13.0.0
