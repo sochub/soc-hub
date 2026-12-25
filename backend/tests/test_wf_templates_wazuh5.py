@@ -191,3 +191,14 @@ def test_a_root_pasted_on_one_line_is_still_read():
         ctx = wfhttp.trust_ca(flat)
         assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
     assert wfhttp._pem_lines("not a pem") == "not a pem"
+    two = wfhttp._pem_lines(root.replace("\n", "") + " " + root.replace("\n", " "))  # a chain pasted on one line
+    one = wfhttp._pem_lines(root)                          # the block alone: certifi puts comment lines before it
+    assert one.startswith("-----BEGIN CERTIFICATE-----\n") and two == one + one
+    for broken in ("-----BEGIN CERTIFICATE-----MIIB", "-----BEGIN certificate-----x-----END certificate-----",
+                   "-----BEGIN CERTIFICATE-----x-----END OTHER-----"):
+        assert wfhttp._pem_lines(broken) == broken
+    import time
+    hostile = "-----BEGIN  -----" + "-----BEGIN  -----a" * 20000   # the shape that made a regular expression slow
+    t0 = time.monotonic()
+    assert wfhttp._pem_lines(hostile) == hostile
+    assert time.monotonic() - t0 < 1

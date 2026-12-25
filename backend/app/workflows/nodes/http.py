@@ -44,21 +44,35 @@ for _name in ("httpx", "httpcore", "botocore"):
     logging.getLogger(_name).setLevel(logging.WARNING)
 
 
-_PEM_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----(.*?)-----END \1-----", re.S)
+_PEM_BEGIN = "-----BEGIN "
+_PEM_LABEL = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ")
 
 
 def _pem_lines(pem: str) -> str:
     """The PEM blocks of pem with their line breaks rebuilt. The secret value field is a single-line input, so a
-    root pasted there arrives with its newlines gone (or turned into spaces), which OpenSSL cannot read."""
-    blocks = _PEM_BLOCK.findall(pem)
-    if not blocks:
-        return pem
-    out = []
-    for label, body in blocks:
-        b64 = re.sub(r"\s+", "", body)
+    root pasted there arrives with its newlines gone (or turned into spaces), which OpenSSL cannot read.
+
+    A plain scan with str.find, not a regular expression: every character is looked at a bounded number of times,
+    so a long hostile value cannot make it slow. It stops at the first block that is not closed; input without one
+    complete block is returned unchanged (and is then rejected by OpenSSL as before)."""
+    out, at = [], 0
+    while True:
+        begin = pem.find(_PEM_BEGIN, at)
+        if begin < 0:
+            break
+        label_end = pem.find("-----", begin + len(_PEM_BEGIN))
+        label = pem[begin + len(_PEM_BEGIN):label_end] if label_end > 0 else ""
+        if not label or not set(label) <= _PEM_LABEL:
+            break
+        footer = f"-----END {label}-----"
+        end = pem.find(footer, label_end + 5)
+        if end < 0:
+            break
+        b64 = "".join(pem[label_end + 5:end].split())
         out.append(f"-----BEGIN {label}-----\n" + "\n".join(b64[i:i + 64] for i in range(0, len(b64), 64))
-                   + f"\n-----END {label}-----\n")
-    return "".join(out)
+                   + f"\n{footer}\n")
+        at = end + len(footer)
+    return "".join(out) if out else pem
 
 
 def trust_ca(pem: str) -> ssl.SSLContext:
