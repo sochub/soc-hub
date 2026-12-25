@@ -48,7 +48,7 @@
     "vite": "^8.4.4"
   },
   "optionalDependencies": {
-    "@rollup/rollup-linux-arm64-musl": "4.70.2",
+    "@rollup/rollup-linux-arm64-musl": "5.0.2",
     "@rollup/rollup-linux-x64-musl": "4.70.2"
   },
   "overrides": {
