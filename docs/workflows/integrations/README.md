@@ -50,6 +50,7 @@ How pulls behave: each run reads from the last **successful** run (at most 24 h 
 | SentinelOne | ingest | `sentinelone-threats-pull`: SentinelOne: pull threats | S1_API_TOKEN | S1_CONSOLE |
 | SentinelOne | response | `sentinelone-disconnect-agent`: SentinelOne: disconnect agent from network | S1_API_TOKEN | S1_CONSOLE |
 | Wazuh | ingest | `wazuh-alerts-pull`: Wazuh: pull alerts | WAZUH_INDEXER_PASSWORD, WAZUH_ROOT_CA | WAZUH_INDEXER_HOST, WAZUH_INDEXER_PORT, WAZUH_INDEXER_USER, WAZUH_MIN_LEVEL |
+| Wazuh | ingest | `wazuh5-findings-pull`: Wazuh 5: pull findings | WAZUH_INDEXER_PASSWORD, WAZUH_ROOT_CA | WAZUH_INDEXER_HOST, WAZUH_INDEXER_PORT, WAZUH_INDEXER_USER, WAZUH_MIN_LEVEL, WAZUH_DASHBOARD_HOST |
 | Wazuh | triage | `device-evidence-wazuh`: Device evidence: Wazuh | WAZUH_INDEXER_PASSWORD, WAZUH_ROOT_CA | WAZUH_INDEXER_HOST, WAZUH_INDEXER_PORT, WAZUH_INDEXER_USER |
 | Wiz | ingest | `wiz-issues-pull`: Wiz: pull issues | WIZ_CLIENT_ID, WIZ_CLIENT_SECRET | WIZ_API_HOST |
 
@@ -60,6 +61,6 @@ How pulls behave: each run reads from the last **successful** run (at most 24 h 
 - [Cloud and SaaS](cloud-saas.md): AWS GuardDuty, AWS Security Hub, Microsoft Sentinel, Wiz, Proofpoint TAP, GitHub
 - [Google Workspace](google-workspace.md)
 - [Cloudflare](cloudflare.md)
-- [Wazuh](wazuh.md): alerts pull and device evidence, both read from the Wazuh indexer
+- [Wazuh](wazuh.md): alerts pull (4.x), findings pull (5.x) and device evidence, all read from the Wazuh indexer
 
-All templates were checked with dry runs against response samples from each vendor's documentation, not against live tenants, except the Wazuh ones, which were also run against a local Wazuh 4.14. Each template's setup text lists anything to double-check before enabling.
+All templates were checked with dry runs against response samples from each vendor's documentation, not against live tenants, except the Wazuh ones, which were also run against a local Wazuh 4.14 (and the findings pull against Wazuh 5.0). Each template's setup text lists anything to double-check before enabling.

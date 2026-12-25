@@ -1,0 +1,262 @@
+{
+  "key": "wazuh5-findings-pull",
+  "name": "Wazuh 5: pull findings",
+  "vendor": "Wazuh",
+  "kind": "ingest",
+  "description": "Every 5 minutes, reads the Wazuh 5 findings at or above a rule level from the indexer and creates one pending alert per finding. Read-only.",
+  "trigger_type": "schedule",
+  "trigger_filter": "*/5 * * * *",
+  "params": [
+    {
+      "key": "WAZUH_INDEXER_HOST",
+      "label": "Wazuh indexer host",
+      "placeholder": "wazuh-indexer.example.com",
+      "help": "The Wazuh indexer (not the manager or the dashboard). A DNS name in its certificate; host only, no https:// and no port."
+    },
+    {
+      "key": "WAZUH_INDEXER_PORT",
+      "label": "Indexer port",
+      "placeholder": "9200",
+      "help": "9200 unless you changed it."
+    },
+    {
+      "key": "WAZUH_INDEXER_USER",
+      "label": "Indexer user",
+      "placeholder": "soc-hub-read",
+      "help": "An indexer user that can only read. Its password goes in the secret WAZUH_INDEXER_PASSWORD."
+    },
+    {
+      "key": "WAZUH_MIN_LEVEL",
+      "label": "Lowest rule level to pull",
+      "placeholder": "medium",
+      "help": "informational, low, medium, high or critical. medium keeps most noise out; vulnerability findings come in at their CVE severity."
+    },
+    {
+      "key": "WAZUH_DASHBOARD_HOST",
+      "label": "Wazuh dashboard host",
+      "placeholder": "wazuh.example.com",
+      "help": "Host (and :port, if not 443) of the Wazuh dashboard, for the link to each finding. Only used in the link."
+    }
+  ],
+  "secrets": [
+    {
+      "name": "WAZUH_INDEXER_PASSWORD",
+      "description": "Password of the read-only Wazuh indexer user.",
+      "hosts": [
+        "%%WAZUH_INDEXER_HOST%%"
+      ]
+    },
+    {
+      "name": "WAZUH_ROOT_CA",
+      "description": "The indexer's root certificate (PEM, root-ca.pem), so its self-signed certificate is trusted. Not confidential; it is kept with the secrets so the steps can read it.",
+      "hosts": [
+        "%%WAZUH_INDEXER_HOST%%"
+      ]
+    }
+  ],
+  "setup": "## Wazuh side\nAn **indexer** user that can only read (Dashboard > Indexer management > Security: a role with `read` on `wazuh-findings-v5-*` and `.ds-wazuh-findings-v5-*`, mapped to a new internal user). Put its password in the secret `WAZUH_INDEXER_PASSWORD` and the indexer's root certificate (`/etc/wazuh-indexer/certs/root-ca.pem`, the whole file) in `WAZUH_ROOT_CA`, both allowed for the indexer host.\n\nThe host you enter must be a DNS name in the indexer's certificate: the HTTP allowlist takes host names only, and the certificate's host name is checked. A Wazuh 5 install puts the node name and its IP address in the certificate; add a DNS name (and a DNS record, or `extra_hosts` for the `worker` service) if it has none.\n\n## Reaching it\nAdd the indexer host to the organization's HTTP allowlist; the server must run with `WORKFLOW_ALLOW_PRIVATE_ALLOWLIST=true` for a private address to be reachable. Wazuh 5 binds the indexer to 127.0.0.1 by default: set `network.host` in `/etc/wazuh-indexer/opensearch.yml` and open port 9200 to the soc-hub server only.\n\n## What it does\n`POST /wazuh-findings-v5-*/_search` for findings with `@timestamp` since the previous successful run and `wazuh.rule.level` at or above the level you chose (`informational`, `low`, `medium`, `high` or `critical`), oldest first, 100 per page, up to 5 pages. Each becomes an alert with source `wazuh`, external id = the Wazuh document id, title = `wazuh.rule.title (agent)`, severity = the rule level (`informational` becomes info). The payload is the finding without `event.original` and the agent's host inventory (to keep pages under the 1 MB answer limit), plus `wazuh_url`, the finding in the Wazuh dashboard. Re-reading a finding (overlapping windows) does not create a second one.\n\n## Limits\nUp to 500 findings per run. When more matched, the first 500 are created and a high alert `Wazuh findings pull incomplete` says how many matched: read the rest in the Wazuh dashboard, and raise the level or add exclusions to the query. A non-200 answer, on the first page or a later one, creates nothing and fails the run; the next run re-reads from the last successful run (at most 24 h back).\n\nVerified against Wazuh 5.0.0 (single-node install) with a Windows Server 2025 agent.",
+  "graph": {
+    "nodes": [
+      {
+        "id": "start",
+        "type": "trigger",
+        "position": {
+          "x": 250,
+          "y": 40
+        },
+        "config": {}
+      },
+      {
+        "id": "pull",
+        "type": "http_request",
+        "position": {
+          "x": 250,
+          "y": 160
+        },
+        "config": {
+          "method": "POST",
+          "url": "https://%%WAZUH_INDEXER_HOST%%:%%WAZUH_INDEXER_PORT%%/wazuh-findings-v5-*/_search?size=100",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "auth": {
+            "type": "basic",
+            "username": "%%WAZUH_INDEXER_USER%%",
+            "password": "{{ secrets.WAZUH_INDEXER_PASSWORD }}"
+          },
+          "ca_cert": "{{ secrets.WAZUH_ROOT_CA }}",
+          "on_rate_limit": "retry",
+          "body": {
+            "sort": [
+              {
+                "@timestamp": {
+                  "order": "asc"
+                }
+              }
+            ],
+            "_source": {
+              "excludes": [
+                "event.original",
+                "wazuh.agent.host",
+                "wazuh.integration.decoders",
+                "wazuh.cluster",
+                "wazuh.protocol"
+              ]
+            },
+            "query": {
+              "bool": {
+                "filter": [
+                  {
+                    "range": {
+                      "@timestamp": {
+                        "gte": "{{ trigger.since }}"
+                      }
+                    }
+                  },
+                  {
+                    "terms": {
+                      "wazuh.rule.level": "{{ ['informational', 'low', 'medium', 'high', 'critical'][['informational', 'low', 'medium', 'high', 'critical'].index('%%WAZUH_MIN_LEVEL%%') if '%%WAZUH_MIN_LEVEL%%' in ['informational', 'low', 'medium', 'high', 'critical'] else 2:] }}"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "paginate": {
+            "mode": "offset",
+            "param": "from",
+            "items": "hits.hits",
+            "total": "hits.total.value",
+            "max_pages": 5
+          }
+        },
+        "retries": 2
+      },
+      {
+        "id": "ok",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 280
+        },
+        "config": {
+          "expression": "steps.pull.output.status == 200 and steps.pull.output.get('all_items') is sequence and not steps.pull.output.get('page_error')"
+        }
+      },
+      {
+        "id": "overflow",
+        "type": "condition",
+        "position": {
+          "x": 250,
+          "y": 390
+        },
+        "config": {
+          "expression": "steps.pull.output.more_pages is true"
+        }
+      },
+      {
+        "id": "overflow_alert",
+        "type": "alert_create",
+        "position": {
+          "x": 560,
+          "y": 390
+        },
+        "config": {
+          "source": "wazuh",
+          "external_id": "findings-pull-incomplete:{{ trigger.since }}",
+          "title": "Wazuh findings pull incomplete: {{ steps.pull.output.body.hits.total.value }} matched since {{ trigger.since }}, {{ steps.pull.output.all_items | length }} pulled",
+          "severity": "high",
+          "payload": "{'since': trigger.since, 'matched': steps.pull.output.body.hits.total, 'pulled': steps.pull.output.all_items | length}"
+        }
+      },
+      {
+        "id": "each",
+        "type": "for_each",
+        "position": {
+          "x": 140,
+          "y": 510
+        },
+        "size": {
+          "width": 420,
+          "height": 200
+        },
+        "config": {
+          "items": "steps.pull.output.all_items",
+          "concurrency": 10,
+          "max_items": 500
+        }
+      },
+      {
+        "id": "create",
+        "type": "alert_create",
+        "position": {
+          "x": 110,
+          "y": 80
+        },
+        "parent_id": "each",
+        "config": {
+          "source": "wazuh",
+          "external_id": "{{ loop.item._id }}",
+          "title": "{{ ((loop.item._source.get('wazuh') or {}).get('rule') or {}).get('title') or 'Wazuh finding' }} ({{ ((loop.item._source.get('wazuh') or {}).get('agent') or {}).get('name') or (loop.item._source.get('host') or {}).get('name') or (loop.item._source.get('host') or {}).get('hostname') or 'unknown host' }})",
+          "severity": "{{ {'informational': 'info', 'low': 'low', 'medium': 'medium', 'high': 'high', 'critical': 'critical'}.get(((loop.item._source.get('wazuh') or {}).get('rule') or {}).get('level'), 'low') }}",
+          "payload": "dict(loop.item._source, wazuh_url='https://%%WAZUH_DASHBOARD_HOST%%/app/discover#/doc/wazuh-findings-v5*/' ~ loop.item._index ~ '?id=' ~ loop.item._id)"
+        }
+      },
+      {
+        "id": "failed",
+        "type": "fail",
+        "position": {
+          "x": 560,
+          "y": 280
+        },
+        "config": {
+          "message": "Wazuh findings pull failed: HTTP {{ steps.pull.output.get('page_error') or steps.pull.output.status }}{{ ' on a later page' if steps.pull.output.get('page_error') else '' }}"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e_start_pull",
+        "source": "start",
+        "target": "pull",
+        "source_handle": null
+      },
+      {
+        "id": "e_pull_ok",
+        "source": "pull",
+        "target": "ok",
+        "source_handle": null
+      },
+      {
+        "id": "e_ok_overflow",
+        "source": "ok",
+        "target": "overflow",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_ok_failed",
+        "source": "ok",
+        "target": "failed",
+        "source_handle": "false"
+      },
+      {
+        "id": "e_overflow_alert",
+        "source": "overflow",
+        "target": "overflow_alert",
+        "source_handle": "true"
+      },
+      {
+        "id": "e_alert_each",
+        "source": "overflow_alert",
+        "target": "each",
+        "source_handle": null
+      },
+      {
+        "id": "e_overflow_each",
+        "source": "overflow",
+        "target": "each",
+        "source_handle": "false"
+      }
+    ]
+  }
+}

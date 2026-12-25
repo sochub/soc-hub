@@ -44,11 +44,42 @@ for _name in ("httpx", "httpcore", "botocore"):
     logging.getLogger(_name).setLevel(logging.WARNING)
 
 
+_PEM_BEGIN = "-----BEGIN "
+_PEM_LABEL = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ")
+
+
+def _pem_lines(pem: str) -> str:
+    """The PEM blocks of pem with their line breaks rebuilt. The secret value field is a single-line input, so a
+    root pasted there arrives with its newlines gone (or turned into spaces), which OpenSSL cannot read.
+
+    A plain scan with str.find, not a regular expression: every character is looked at a bounded number of times,
+    so a long hostile value cannot make it slow. It stops at the first block that is not closed; input without one
+    complete block is returned unchanged (and is then rejected by OpenSSL as before)."""
+    out, at = [], 0
+    while True:
+        begin = pem.find(_PEM_BEGIN, at)
+        if begin < 0:
+            break
+        label_end = pem.find("-----", begin + len(_PEM_BEGIN))
+        label = pem[begin + len(_PEM_BEGIN):label_end] if label_end > 0 else ""
+        if not label or not set(label) <= _PEM_LABEL:
+            break
+        footer = f"-----END {label}-----"
+        end = pem.find(footer, label_end + 5)
+        if end < 0:
+            break
+        b64 = "".join(pem[label_end + 5:end].split())
+        out.append(f"-----BEGIN {label}-----\n" + "\n".join(b64[i:i + 64] for i in range(0, len(b64), 64))
+                   + f"\n{footer}\n")
+        at = end + len(footer)
+    return "".join(out) if out else pem
+
+
 def trust_ca(pem: str) -> ssl.SSLContext:
     """A context that trusts the public authorities plus one private root. The chain and the host name are still
     verified. Strict RFC 5280 checking (Python 3.13's default) is off for it: the root that Wazuh's own
     certificate tool generates has no key usage extension, and strict mode rejects every such install."""
-    ctx = ssl.create_default_context(cadata=pem)
+    ctx = ssl.create_default_context(cadata=_pem_lines(pem))
     ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
     return ctx
 
@@ -111,7 +142,8 @@ async def run_http(nctx: NodeContext, config: dict) -> dict:
                "max_pages": n}
     Every page goes through the same request code (address guard, secret host binding, auth), a next link is
     followed only on the host the first request went to, and the answer says how many pages were read and
-    whether more remained (`all_items`, `pages`, `more_pages`)."""
+    whether more remained (`all_items`, `pages`, `more_pages`). When a later page fails, `page_error` is its HTTP
+    status (200 for an answer without the list) and `more_pages` is true; it is None when every page was read."""
     first = await _rate_limited(nctx, config)
     pg = config.get("paginate")
     if not pg:
@@ -130,7 +162,7 @@ async def run_http(nctx: NodeContext, config: dict) -> dict:
     mode, url, param = pg["mode"], str(config["url"]), str(pg.get("param") or "")
     if mode != "next_url" and not param:
         raise NodeError("paginate.param is required for this mode")
-    merged, pages, more, last, page_no = list(items), 1, False, body, 0
+    merged, pages, more, last, page_no, page_error = list(items), 1, False, body, 0, None
     while True:
         got = _dig(last, str(pg["items"])) or []
         if mode == "page":
@@ -163,12 +195,12 @@ async def run_http(nctx: NodeContext, config: dict) -> dict:
         resp = await _rate_limited(nctx, {**config, "url": next_url})
         last = resp.get("body")
         if resp.get("status") != 200 or not isinstance(_dig(last, str(pg["items"])), list):
-            more = True
+            more, page_error = True, resp.get("status")
             break
         merged += _dig(last, str(pg["items"]))
         pages += 1
     out = dict(first)
-    out["all_items"], out["pages"], out["more_pages"] = merged, pages, more
+    out["all_items"], out["pages"], out["more_pages"], out["page_error"] = merged, pages, more, page_error
     return out
 
 
