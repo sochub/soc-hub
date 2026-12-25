@@ -44,6 +44,12 @@ export async function installDemo(api: AxiosInstance): Promise<void> {
         const method = (config.method ?? 'get').toLowerCase();
         if (method !== 'get') {
             if (path === '/auth/logout') return reply(config, 200, {});
+            if (path === '/reports/data' && '/reports/data' in responses) {
+                // Recorded once per widget type: a widget shows its type's sample whatever its options or period.
+                const rec = responses['/reports/data'] as { data: Record<string, unknown> };
+                const asked = (typeof config.data === 'string' ? JSON.parse(config.data) : config.data) as { widgets: { id: string; type: string }[] };
+                return reply(config, 200, { ...rec, data: Object.fromEntries(asked.widgets.map((w) => [w.id, rec.data[w.type] ?? { kind: 'static' }])) });
+            }
             notice();
             return fail(config, 403, DEMO_READ_ONLY);
         }

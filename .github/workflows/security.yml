@@ -44,7 +44,7 @@ jobs:
           format: sarif
           output: trivy-fs.sarif
       - if: always() && env.UPLOAD_SARIF == 'true'
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
@@ -90,7 +90,7 @@ jobs:
           checkov --config-file .checkov.yaml -d rendered -d backend -d frontend --framework kubernetes dockerfile \
             --output cli --output sarif --output-file-path console,checkov.sarif
       - if: always() && env.UPLOAD_SARIF == 'true'
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: checkov.sarif
           category: checkov
@@ -121,7 +121,7 @@ jobs:
           [ -f semgrep.sarif ] || exit 0
           jq '.runs |= map(.results |= map(select((.suppressions // []) | length == 0)))' semgrep.sarif > s.tmp && mv s.tmp semgrep.sarif
       - if: always() && env.UPLOAD_SARIF == 'true'
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: semgrep.sarif
           category: semgrep
@@ -146,7 +146,7 @@ jobs:
           pip install "bandit[sarif]==1.9.4"
           bandit -r backend/app -ll -q -f sarif -o bandit.sarif
       - if: always() && env.UPLOAD_SARIF == 'true'
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: bandit.sarif
           category: bandit
@@ -175,7 +175,7 @@ jobs:
           tar -xzf gitleaks.tgz gitleaks
           ./gitleaks git . --redact --no-banner --exit-code 1 --report-format sarif --report-path gitleaks.sarif
       - if: always() && env.UPLOAD_SARIF == 'true'
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: gitleaks.sarif
           category: gitleaks

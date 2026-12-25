@@ -1,0 +1,110 @@
+<!doctype html>
+{#- Autoescaped. brand.accent is a validated #rrggbb and brand.logo a validated data: URI (app/reports/pdf.py::_brand).
+    r: the report, its widgets and their data by widget id (app/api/v1/custom_reports.py::report_pdf).
+    Chart sizes are numbers computed here from counts, never text from the report. -#}
+{%- set colors = [brand.accent, "#a1a1aa", "#0f766e", "#b45309"] -%}
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ r.name }} {{ r.start }} to {{ r.end }}</title>
+<style>
+{{ font_css }}
+@page { size: A4; margin: 18mm 16mm 18mm 16mm;
+  @bottom-left { content: "{{ brand.org_name }}"; font: 7pt 'IBM Plex Sans'; color: #71717a; }
+  @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 7.5pt 'Roboto Mono'; color: #52525b; } }
+html { font-family: 'IBM Plex Sans', sans-serif; font-size: 9.5pt; color: #18181b; line-height: 1.5; }
+body { margin: 0; }
+header { border-bottom: 2px solid {{ brand.accent }}; padding-bottom: 4mm; margin-bottom: 5mm; }
+header img { max-height: 12mm; max-width: 50mm; float: right; }
+h1 { font-size: 18pt; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+h2 { font-size: 12pt; font-weight: 600; margin: 3mm 0 0; }
+.sub { color: #52525b; margin: 1mm 0 0; }
+.grid::after { content: ""; display: block; clear: both; }
+/* Floats, not flex: a flex container cannot break across pages, so a long report would start on page 2. */
+.w { box-sizing: border-box; border: 1px solid #d4d4d8; border-radius: 1.5mm; padding: 3mm 3.5mm; break-inside: avoid; float: left; margin: 0 3mm 3mm 0; }
+.full { width: 100%; clear: both; margin-right: 0; } .half { width: 86mm; }
+.plain { border: 0; padding: 0; }
+.label { font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.04em; color: #52525b; }
+.value { font: 600 16pt 'IBM Plex Sans'; margin: 0.5mm 0; }
+.move { font: 400 9pt 'IBM Plex Sans'; color: #52525b; }
+.note { font-size: 8pt; color: #52525b; margin: 1mm 0 0; }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+hr { border: 0; border-top: 1px solid #d4d4d8; margin: 1mm 0; }
+table { width: 100%; border-collapse: collapse; margin-top: 1.5mm; }
+th, td { text-align: left; padding: 1.3mm 1.5mm; border-bottom: 1px solid #e4e4e7; font-size: 8.5pt; overflow-wrap: break-word; }
+th { font-size: 7pt; text-transform: uppercase; letter-spacing: 0.04em; color: #52525b; }
+.bar-row { display: flex; align-items: center; gap: 2mm; margin-top: 1.5mm; font-size: 8.5pt; }
+.bar-row .name { width: 34%; overflow-wrap: anywhere; }
+.bar-row .track { flex: 1; height: 3mm; background: #f4f4f5; }
+.bar-row .fill { height: 3mm; background: {{ brand.accent }}; }
+.bar-row .n { width: 12mm; text-align: right; font-family: 'Roboto Mono', monospace; }
+.cols { display: flex; align-items: flex-end; gap: 0.6mm; height: 26mm; margin-top: 2mm; border-bottom: 1px solid #a1a1aa; }
+.cols .group { flex: 1; display: flex; align-items: flex-end; gap: 0.3mm; height: 26mm; }
+.cols .col { flex: 1; min-height: 0.2mm; }
+.axis { display: flex; justify-content: space-between; font: 7pt 'Roboto Mono', monospace; color: #52525b; margin-top: 1mm; }
+.legend { font-size: 7.5pt; color: #52525b; margin-top: 1mm; }
+.legend span { display: inline-block; width: 2.2mm; height: 2.2mm; margin: 0 1mm 0 2.5mm; vertical-align: middle; }
+.muted { color: #71717a; }
+footer { margin-top: 6mm; font-size: 7.5pt; color: #71717a; }
+</style>
+</head>
+<body>
+<header>
+  {% if brand.logo %}<img src="{{ brand.logo }}" alt="">{% endif %}
+  <h1>{{ r.name }}</h1>
+  <p class="sub">{{ brand.org_name }} · {{ r.start }} to {{ r.end }} · compared with {{ r.previous_start }} to {{ r.previous_end }}</p>
+  {% if r.description %}<p class="sub">{{ r.description }}</p>{% endif %}
+</header>
+<div class="grid">
+{% for w in r.widgets %}
+  {%- set d = r.data.get(w.id) or {} -%}
+  {%- set title = w.title or r.titles.get(w.type, w.type) -%}
+  {% if w.type == "heading" %}<div class="w full plain"><h2>{{ w.config.get("text") or "" }}</h2></div>
+  {% elif w.type == "text" %}<div class="w full plain"><p class="text">{{ w.config.get("text") or "" }}</p></div>
+  {% elif w.type == "divider" %}<div class="w full plain"><hr></div>
+  {% else %}
+  <div class="w {{ w.width }}">
+    <div class="label">{{ title }}</div>
+    {%- set kind = d.get("kind") -%}
+    {% if kind == "number" %}
+      <div class="value">{{ d.value | fmt(d.format) }}</div>
+      {% if d.previous is not none %}<div class="note">Before: {{ d.previous | fmt(d.format) }}</div>{% endif %}
+    {% elif kind == "bars" %}
+      {%- set top = (d.rows | map(attribute="value") | max) if d.rows else 0 -%}
+      {% for row in d.rows %}
+      <div class="bar-row"><div class="name">{{ row.label }}</div>
+        <div class="track"><div class="fill" style="width: {{ ((row.value / top * 100) | round(1)) if top else 0 }}%"></div></div>
+        <div class="n">{{ row.value }}</div></div>
+      {% else %}<p class="muted">Nothing in this period.</p>{% endfor %}
+    {% elif kind == "series" %}
+      {%- set ns = namespace(top=0) -%}
+      {%- for s in d.series -%}{%- for v in s["values"] -%}{%- if v is not none and v > ns.top -%}{%- set ns.top = v -%}{%- endif -%}{%- endfor -%}{%- endfor -%}
+      {%- set known = (d.series[0]["values"] | reject("none") | list) if ("better" in d and d.series | length == 1) else [] -%}
+      {% if known %}
+      <div class="value">{{ known[-1] | fmt(d.format) }}
+        {%- if known | length > 1 and known[-1] != known[-2] %} <span class="move">{{ "up" if known[-1] > known[-2] else "down" }} from {{ known[-2] | fmt(d.format) }}</span>{% endif %}</div>
+      {% endif %}
+      {% if d.labels %}
+      <div class="cols">
+        {% for label in d.labels %}{%- set i = loop.index0 -%}
+        <div class="group">{% for s in d.series %}{%- set v = s["values"][i] -%}
+          <div class="col" style="height: {{ ((v / ns.top * 100) | round(1)) if (v is not none and ns.top) else 0 }}%; background: {{ colors[loop.index0 % 4] }}"></div>{% endfor %}</div>
+        {% endfor %}
+      </div>
+      <div class="axis"><span>{{ d.labels[0] }}</span><span>highest: {{ ns.top | fmt(d.format) }}</span><span>{{ d.labels[-1] }}</span></div>
+      {% if d.series | length > 1 %}<div class="legend">{% for s in d.series %}<span style="background: {{ colors[loop.index0 % 4] }}"></span>{{ s.name }}{% endfor %}</div>{% endif %}
+      {% else %}<p class="muted">Nothing in this period.</p>{% endif %}
+    {% elif kind == "table" %}
+      {% if d.rows %}
+      <table><thead><tr>{% for c in d.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for row in d.rows %}<tr>{% for cell in row %}<td>{{ cell | cell }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
+      {% else %}<p class="muted">Nothing in this period.</p>{% endif %}
+    {% else %}<p class="muted">{{ d.get("message") or "No data." }}</p>{% endif %}
+    {% if d.get("note") %}<div class="note">{{ d.note }}</div>{% endif %}
+  </div>
+  {% endif %}
+{% endfor %}
+</div>
+<footer>Generated {{ r.generated_at }}. Dates are UTC.</footer>
+</body>
+</html>

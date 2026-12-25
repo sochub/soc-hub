@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useRememberedFilters } from '../../lib/rememberFilters';
 import { Plus, Search, LayoutList, Columns3, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useEffect, useState } from 'react';
@@ -44,6 +45,7 @@ type FilterKey = typeof FILTER_KEYS[number];
 export default function CasesList() {
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
+    useRememberedFilters('cases', FILTER_KEYS);
     const [modalOpen, setShowNewCaseModal] = useState(false);
     const showNewCaseModal = modalOpen || searchParams.get('new') === '1'; // top bar / ⌘K "New case" deep link
     const searchQuery = searchParams.get('q') ?? '';

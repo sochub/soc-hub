@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useRememberedFilters } from '../../lib/rememberFilters';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { Link } from 'react-router-dom';
@@ -7,6 +8,8 @@ import { FileText, Globe, Mail, Server, Monitor, User, ArrowRight, Calendar, Has
 import { Badge, Button, Input, Pager, Select, Skeleton, ErrorState, EmptyState, useConfirm } from '../../components/ui';
 import { getPage, showingText } from '../../api/paging';
 import { useArtifactTypes } from './useArtifactTypes';
+
+const LIST_FILTER_KEYS = ['q', 'type'] as const;
 
 const ARTIFACT_ICONS: Record<string, any> = {
     hash: FileText,
@@ -25,6 +28,7 @@ export default function ArtifactsList() {
     const queryClient = useQueryClient();
     const { options: ARTIFACT_TYPE_OPTIONS } = useArtifactTypes();
     const [searchParams, setSearchParams] = useSearchParams();
+    useRememberedFilters('artifacts', LIST_FILTER_KEYS);
     const [editingId, setEditingId] = useState<number | null>(null);
     const [editData, setEditData] = useState({ artifact_type: '', value: '', description: '' });
 
