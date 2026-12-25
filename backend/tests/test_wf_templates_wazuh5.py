@@ -42,14 +42,16 @@ def _finding(i, level="high", title=None, agent="WIN-K4T9HD1CHGM"):
 
 
 class Indexer:
-    def __init__(self, findings):
-        self.findings, self.calls = findings, []
+    def __init__(self, findings, fail_from=None):
+        self.findings, self.calls, self.fail_from = findings, [], fail_from  # fail_from: offset whose page answers 503
 
     async def send(self, url, method, headers, body, pinned_ip, secret=False, timeout=15, verify=True):
         parts = urlsplit(url)
         q = dict(parse_qsl(parts.query))
         self.calls.append((parts.path, q, body, headers, verify))
         start, size = int(q.get("from", 0)), int(q.get("size", 10))
+        if self.fail_from is not None and start >= self.fail_from:
+            return {"status": 503, "headers": {}, "body": {"error": "unavailable"}}
         page = self.findings[start:start + size]
         return {"status": 200, "headers": {}, "body": {"hits": {"total": {"value": len(self.findings), "relation": "eq"}, "hits": page}}}
 
@@ -86,8 +88,8 @@ def test_template_is_valid_and_read_only():
     assert http[0]["config"]["method"] == "POST" and all(s["hosts"] == [HOST] for s in out["secrets"])
 
 
-async def _run(monkeypatch, findings, graph_edit=None, **params):
-    q, idx = _queue(monkeypatch), Indexer(findings)
+async def _run(monkeypatch, findings, graph_edit=None, fail_from=None, **params):
+    q, idx = _queue(monkeypatch), Indexer(findings, fail_from)
     monkeypatch.setattr(wfhttp, "_send", idx.send)
     monkeypatch.setattr(wfhttp, "assert_url_allowed", lambda url, allowlist: None)
     monkeypatch.setattr(wfhttp, "trust_ca", lambda pem: "CTX")
@@ -134,6 +136,8 @@ def test_findings_become_alerts_across_pages(monkeypatch):
     findings[1] = _finding(1, "medium", "Registry modified", agent=None)
     findings[1]["_source"]["host"] = {"name": "ws-12"}
     findings[2] = _finding(2, "informational", "Service stopped")
+    findings[3] = _finding(3, "low", "Logon", agent=None)
+    findings[3]["_source"]["host"] = {"hostname": "srv-db-01"}   # the field the Wazuh 5 documentation shows
 
     async def go():
         try:
@@ -151,7 +155,8 @@ def test_findings_become_alerts_across_pages(monkeypatch):
     assert (alerts["f0"].severity, alerts["f0"].title) == (
         "critical", "Windows system process name started outside System32 (Security) - C:\\Users\\Public\\svchost.exe (WIN-K4T9HD1CHGM)")
     assert (alerts["f1"].severity, alerts["f1"].title) == ("medium", "Registry modified (ws-12)")
-    assert alerts["f2"].severity == "low" and alerts["f99"].severity == "high"
+    assert alerts["f2"].severity == "info" and alerts["f99"].severity == "high"
+    assert (alerts["f3"].severity, alerts["f3"].title) == ("low", "Logon (srv-db-01)")
     a = alerts["f0"]
     assert a.source == "wazuh" and a.payload["wazuh"]["rule"]["level"] == "critical"
     assert a.payload["wazuh_url"] == f"https://wazuh.example.com/app/discover#/doc/wazuh-findings-v5*/{INDEX}?id=f0"
@@ -175,6 +180,16 @@ def test_more_than_a_run_can_take_raises_an_alert(monkeypatch):
     over = alerts.pop("findings-pull-incomplete:2026-12-19T08:00:00Z")
     assert over.severity == "high" and over.title == "Wazuh findings pull incomplete: 7 matched since 2026-12-19T08:00:00Z, 2 pulled"
     assert set(alerts) == {"f0", "f1"}
+
+
+def test_a_failed_later_page_fails_the_run_and_creates_nothing(monkeypatch):
+    async def go():
+        try:
+            return await _run(monkeypatch, [_finding(i) for i in range(150)], fail_from=100)
+        finally:
+            await engine.dispose()
+    status, alerts, calls = asyncio.run(go())
+    assert status == "failed" and alerts == {} and len(calls) >= 2   # not the "pull incomplete" alert: nothing at all
 
 
 def test_an_unknown_level_falls_back_to_medium():

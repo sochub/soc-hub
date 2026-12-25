@@ -142,7 +142,8 @@ async def run_http(nctx: NodeContext, config: dict) -> dict:
                "max_pages": n}
     Every page goes through the same request code (address guard, secret host binding, auth), a next link is
     followed only on the host the first request went to, and the answer says how many pages were read and
-    whether more remained (`all_items`, `pages`, `more_pages`)."""
+    whether more remained (`all_items`, `pages`, `more_pages`). When a later page fails, `page_error` is its HTTP
+    status (200 for an answer without the list) and `more_pages` is true; it is None when every page was read."""
     first = await _rate_limited(nctx, config)
     pg = config.get("paginate")
     if not pg:
@@ -161,7 +162,7 @@ async def run_http(nctx: NodeContext, config: dict) -> dict:
     mode, url, param = pg["mode"], str(config["url"]), str(pg.get("param") or "")
     if mode != "next_url" and not param:
         raise NodeError("paginate.param is required for this mode")
-    merged, pages, more, last, page_no = list(items), 1, False, body, 0
+    merged, pages, more, last, page_no, page_error = list(items), 1, False, body, 0, None
     while True:
         got = _dig(last, str(pg["items"])) or []
         if mode == "page":
@@ -194,12 +195,12 @@ async def run_http(nctx: NodeContext, config: dict) -> dict:
         resp = await _rate_limited(nctx, {**config, "url": next_url})
         last = resp.get("body")
         if resp.get("status") != 200 or not isinstance(_dig(last, str(pg["items"])), list):
-            more = True
+            more, page_error = True, resp.get("status")
             break
         merged += _dig(last, str(pg["items"]))
         pages += 1
     out = dict(first)
-    out["all_items"], out["pages"], out["more_pages"] = merged, pages, more
+    out["all_items"], out["pages"], out["more_pages"], out["page_error"] = merged, pages, more, page_error
     return out
 
 

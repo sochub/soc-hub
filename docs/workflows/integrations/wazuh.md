@@ -71,12 +71,13 @@ else means `medium`), oldest first, paged with `from` (5 pages).
 |---|---|
 | source | `wazuh` |
 | external id | the Wazuh document `_id` |
-| title | `wazuh.rule.title (agent)`: `wazuh.agent.name`, else `host.name` |
-| severity | `wazuh.rule.level`; `informational` becomes low |
+| title | `wazuh.rule.title (agent)`: `wazuh.agent.name`, else `host.name`, else `host.hostname` |
+| severity | `wazuh.rule.level`; `informational` becomes info |
 | payload | the finding without `event.original` and the agent's host inventory (pages stay under the 1 MB answer limit), plus `wazuh_url`: the finding in the Wazuh dashboard (`https://WAZUH_DASHBOARD_HOST/app/discover#/doc/wazuh-findings-v5*/<index>?id=<id>`) |
 
 **Limit**: 500 findings per run. When more matched, the first 500 are created and one high alert *Wazuh findings
-pull incomplete* says how many matched since when; the rest stays in Wazuh. Vulnerability detection findings
+pull incomplete* says how many matched since when; the rest stays in Wazuh. That alert is only for the cap: when
+a page fails (the first or a later one) the run fails, nothing is created, and the next run reads the window again. Vulnerability detection findings
 (`wazuh.integration.name: wazuh-vd`) come in at their CVE severity and can be many after a scan; exclude them in the
 query (`must_not`) if they are handled elsewhere.
 

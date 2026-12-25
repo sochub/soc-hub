@@ -54,7 +54,7 @@
       ]
     }
   ],
-  "setup": "## Wazuh side\nAn **indexer** user that can only read (Dashboard > Indexer management > Security: a role with `read` on `wazuh-findings-v5-*` and `.ds-wazuh-findings-v5-*`, mapped to a new internal user). Put its password in the secret `WAZUH_INDEXER_PASSWORD` and the indexer's root certificate (`/etc/wazuh-indexer/certs/root-ca.pem`, the whole file) in `WAZUH_ROOT_CA`, both allowed for the indexer host.\n\nThe host you enter must be a DNS name in the indexer's certificate: the HTTP allowlist takes host names only, and the certificate's host name is checked. A Wazuh 5 install puts the node name and its IP address in the certificate; add a DNS name (and a DNS record, or `extra_hosts` for the `worker` service) if it has none.\n\n## Reaching it\nAdd the indexer host to the organization's HTTP allowlist; the server must run with `WORKFLOW_ALLOW_PRIVATE_ALLOWLIST=true` for a private address to be reachable. Wazuh 5 binds the indexer to 127.0.0.1 by default: set `network.host` in `/etc/wazuh-indexer/opensearch.yml` and open port 9200 to the soc-hub server only.\n\n## What it does\n`POST /wazuh-findings-v5-*/_search` for findings with `@timestamp` since the previous successful run and `wazuh.rule.level` at or above the level you chose (`informational`, `low`, `medium`, `high` or `critical`), oldest first, 100 per page, up to 5 pages. Each becomes an alert with source `wazuh`, external id = the Wazuh document id, title = `wazuh.rule.title (agent)`, severity = the rule level (`informational` becomes low). The payload is the finding without `event.original` and the agent's host inventory (to keep pages under the 1 MB answer limit), plus `wazuh_url`, the finding in the Wazuh dashboard. Re-reading a finding (overlapping windows) does not create a second one.\n\n## Limits\nUp to 500 findings per run. When more matched, the first 500 are created and a high alert `Wazuh findings pull incomplete` says how many matched: read the rest in the Wazuh dashboard, and raise the level or add exclusions to the query. A non-200 answer creates nothing and fails the run; the next run re-reads from the last successful run (at most 24 h back).\n\nVerified against Wazuh 5.0.0 (single-node install) with a Windows Server 2025 agent.",
+  "setup": "## Wazuh side\nAn **indexer** user that can only read (Dashboard > Indexer management > Security: a role with `read` on `wazuh-findings-v5-*` and `.ds-wazuh-findings-v5-*`, mapped to a new internal user). Put its password in the secret `WAZUH_INDEXER_PASSWORD` and the indexer's root certificate (`/etc/wazuh-indexer/certs/root-ca.pem`, the whole file) in `WAZUH_ROOT_CA`, both allowed for the indexer host.\n\nThe host you enter must be a DNS name in the indexer's certificate: the HTTP allowlist takes host names only, and the certificate's host name is checked. A Wazuh 5 install puts the node name and its IP address in the certificate; add a DNS name (and a DNS record, or `extra_hosts` for the `worker` service) if it has none.\n\n## Reaching it\nAdd the indexer host to the organization's HTTP allowlist; the server must run with `WORKFLOW_ALLOW_PRIVATE_ALLOWLIST=true` for a private address to be reachable. Wazuh 5 binds the indexer to 127.0.0.1 by default: set `network.host` in `/etc/wazuh-indexer/opensearch.yml` and open port 9200 to the soc-hub server only.\n\n## What it does\n`POST /wazuh-findings-v5-*/_search` for findings with `@timestamp` since the previous successful run and `wazuh.rule.level` at or above the level you chose (`informational`, `low`, `medium`, `high` or `critical`), oldest first, 100 per page, up to 5 pages. Each becomes an alert with source `wazuh`, external id = the Wazuh document id, title = `wazuh.rule.title (agent)`, severity = the rule level (`informational` becomes info). The payload is the finding without `event.original` and the agent's host inventory (to keep pages under the 1 MB answer limit), plus `wazuh_url`, the finding in the Wazuh dashboard. Re-reading a finding (overlapping windows) does not create a second one.\n\n## Limits\nUp to 500 findings per run. When more matched, the first 500 are created and a high alert `Wazuh findings pull incomplete` says how many matched: read the rest in the Wazuh dashboard, and raise the level or add exclusions to the query. A non-200 answer, on the first page or a later one, creates nothing and fails the run; the next run re-reads from the last successful run (at most 24 h back).\n\nVerified against Wazuh 5.0.0 (single-node install) with a Windows Server 2025 agent.",
   "graph": {
     "nodes": [
       {
@@ -140,7 +140,7 @@
           "y": 280
         },
         "config": {
-          "expression": "steps.pull.output.status == 200 and steps.pull.output.get('all_items') is sequence"
+          "expression": "steps.pull.output.status == 200 and steps.pull.output.get('all_items') is sequence and not steps.pull.output.get('page_error')"
         }
       },
       {
@@ -197,8 +197,8 @@
         "config": {
           "source": "wazuh",
           "external_id": "{{ loop.item._id }}",
-          "title": "{{ ((loop.item._source.get('wazuh') or {}).get('rule') or {}).get('title') or 'Wazuh finding' }} ({{ ((loop.item._source.get('wazuh') or {}).get('agent') or {}).get('name') or (loop.item._source.get('host') or {}).get('name') or 'unknown host' }})",
-          "severity": "{{ ((loop.item._source.get('wazuh') or {}).get('rule') or {}).get('level') if ((loop.item._source.get('wazuh') or {}).get('rule') or {}).get('level') in ['medium', 'high', 'critical'] else 'low' }}",
+          "title": "{{ ((loop.item._source.get('wazuh') or {}).get('rule') or {}).get('title') or 'Wazuh finding' }} ({{ ((loop.item._source.get('wazuh') or {}).get('agent') or {}).get('name') or (loop.item._source.get('host') or {}).get('name') or (loop.item._source.get('host') or {}).get('hostname') or 'unknown host' }})",
+          "severity": "{{ {'informational': 'info', 'low': 'low', 'medium': 'medium', 'high': 'high', 'critical': 'critical'}.get(((loop.item._source.get('wazuh') or {}).get('rule') or {}).get('level'), 'low') }}",
           "payload": "dict(loop.item._source, wazuh_url='https://%%WAZUH_DASHBOARD_HOST%%/app/discover#/doc/wazuh-findings-v5*/' ~ loop.item._index ~ '?id=' ~ loop.item._id)"
         }
       },
@@ -210,7 +210,7 @@
           "y": 280
         },
         "config": {
-          "message": "Wazuh findings pull failed: HTTP {{ steps.pull.output.status }}"
+          "message": "Wazuh findings pull failed: HTTP {{ steps.pull.output.get('page_error') or steps.pull.output.status }}{{ ' on a later page' if steps.pull.output.get('page_error') else '' }}"
         }
       }
     ],
