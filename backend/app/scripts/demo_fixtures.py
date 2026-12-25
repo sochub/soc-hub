@@ -484,7 +484,7 @@ async def capture(c: httpx.AsyncClient, case_ids: list[int]) -> dict:
               "/ai/info", "/enrichment/config", "/audit-logs", "/audit-logs/facets", "/tenants/current/report-branding",
               "/tenants/current/security", "/tenants/current/guests", "/openapi.json",
               "/suppressions/", "/secrets/", "/ticketing/connection", "/ticketing/status", "/containment/policy", "/containment/actions",
-              "/portfolio/", "/stats/team-insights", "/stats/analyst-workload",
+              "/portfolio/", "/stats/team-insights", "/stats/analyst-workload", "/reports/", "/reports/widgets",
               "/ai/profile", "/cases/checklists", "/copilot/tools", "/device-evidence/settings",
               "/alert-pretriage/settings", "/alerts/dashboard"]  # workload: default range (this week)
     per_case = ["/cases/{id}", "/artifacts/case/{id}", "/cases/{id}/tasks", "/cases/{id}/events", "/cases/{id}/assets",
@@ -501,6 +501,18 @@ async def capture(c: httpx.AsyncClient, case_ids: list[int]) -> dict:
         paths.append(f"/playbooks/{pb['id']}")
     for t in (await c.get("/api/v1/portfolio/")).json()["tenants"]:
         paths.append(f"/portfolio/{t['id']}/digest")
+    # Reports: one report from the leadership template, and the data of every widget (by widget type) for the last
+    # 30 days, which is how the demo answers POST /reports/data (frontend/src/demo/mock.ts).
+    made = await c.post("/api/v1/reports/", json={"name": "Leadership report", "template": "leadership",
+                                                  "period": "last_30_days"})
+    if made.status_code == 201:
+        paths.append(f"/reports/{made.json()['id']}")
+    today = datetime.now(timezone.utc).date()
+    types = [w["type"] for w in (await c.get("/api/v1/reports/widgets")).json()["widgets"]]
+    data = await c.post("/api/v1/reports/data", json={"widgets": [{"id": t, "type": t} for t in types],
+                                                      "start": (today - timedelta(days=29)).isoformat(), "end": today.isoformat()})
+    if data.status_code == 200:
+        out["/reports/data"] = data.json()
     for path in paths:
         r = await c.get("/api/v1" + path)
         if r.status_code == 200:

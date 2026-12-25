@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from datetime import date
 from typing import Any, Literal, Optional
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +13,7 @@ from sqlalchemy import func, cast, Date, or_, text
 from sqlalchemy.future import select
 
 from app.api import deps
+from app.audit.context import audit_read
 from app.models.audit_log import AuditLog
 from app.models.case import CASE_OUTCOMES, Case, CaseStatus, TimelineEvent
 from app.models.escalation import CaseEscalation
@@ -713,3 +714,55 @@ async def team_insights(
         "outcomes": outcomes, "false_positive_rate": fp_rate, "closed_classified": classified,
         "insights": insights,
     }
+
+
+# ---- Leadership report (admin): outcome numbers per period, see app/services/leadership_report.py ---------------
+
+def _leadership_period(start: Optional[date], end: Optional[date]) -> tuple:
+    """As _period, but without dates it is the previous calendar month: the report is read after a month ends."""
+    if start is None and end is None:
+        end = datetime.now(timezone.utc).date().replace(day=1) - timedelta(days=1)
+        start = end.replace(day=1)
+    return _period(start, end)
+
+
+async def _leadership(db: AsyncSession, tenant_id: int, start: Optional[date], end: Optional[date]) -> dict:
+    from app.services import leadership_report
+    start, end, lo, hi = _leadership_period(start, end)
+    days = (end - start).days + 1
+    return {"start": start.isoformat(), "end": end.isoformat(),
+            "previous_start": (start - timedelta(days=days)).isoformat(),
+            "previous_end": (start - timedelta(days=1)).isoformat(),
+            **await leadership_report.report(db, tenant_id, lo, hi)}
+
+
+@router.get("/leadership-report", dependencies=[audit_read("leadership_report.view")])
+async def leadership_report_view(
+    start: Optional[date] = None,
+    end: Optional[date] = None,
+    db: AsyncSession = Depends(deps.get_db),
+    admin: User = Depends(deps.require_admin),
+    tenant_id: int = Depends(deps.get_effective_tenant_id),
+) -> Any:
+    """Outcome numbers of the organization for a period, each with the period of the same length before it:
+    median time from detected to contained and to recovered, avoidable rate, top root causes (repeats flagged),
+    how incidents were found and the proactive share, false positive rate and SLA compliance. Inclusive UTC dates;
+    default: the previous calendar month. Nothing in it is per analyst."""
+    return await _leadership(db, tenant_id, start, end)
+
+
+@router.get("/leadership-report/cases")
+async def leadership_report_cases(
+    metric: str = Query(..., max_length=100, pattern=r"^(closed|contained|recovered|proactive|false_positive|with_outcome"
+                                                     r"|sla_met|sla_breached|avoidable:(yes|no|unknown|not_set)"
+                                                     r"|(root_cause|source):.{1,80})$"),
+    start: Optional[date] = None,
+    end: Optional[date] = None,
+    db: AsyncSession = Depends(deps.get_db),
+    admin: User = Depends(deps.require_admin),
+    tenant_id: int = Depends(deps.get_effective_tenant_id),
+) -> Any:
+    """The cases behind one number of the leadership report."""
+    from app.services import leadership_report
+    _, _, lo, hi = _leadership_period(start, end)
+    return {"cases": await leadership_report.cases_behind(db, tenant_id, lo, hi, metric)}

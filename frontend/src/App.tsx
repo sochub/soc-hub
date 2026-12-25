@@ -24,6 +24,8 @@ const Dashboard = lazy(() => import('./features/cases/Dashboard'));
 const EscalationPolicy = lazy(() => import('./features/escalation/EscalationPolicy'));
 const TimeMetrics = lazy(() => import('./features/settings/TimeMetrics'));
 const CopilotSettings = lazy(() => import('./features/settings/CopilotSettings'));
+const ReportsList = lazy(() => import('./features/reporting/ReportsList'));
+const ReportPage = lazy(() => import('./features/reporting/ReportPage'));
 const AnalystWorkload = lazy(() => import('./features/settings/AnalystWorkload'));
 const AuditLogPage = lazy(() => import('./features/audit/AuditLogPage'));
 const MyQueue = lazy(() => import('./features/queue/MyQueue'));
@@ -92,6 +94,8 @@ function App() {
               <Route path="/oauth/consent" element={<OAuthConsent />} />
               <Route path="/" element={<Layout />}>
                 <Route index element={<Dashboard />} />
+                <Route path="reports" element={<ReportsList />} />
+                <Route path="reports/:id" element={<ReportPage />} />
                 <Route path="queue" element={<MyQueue />} />
                 <Route path="portfolio" element={<Portfolio />} />
                 <Route path="cases" element={<CasesList />} />

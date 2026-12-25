@@ -4,7 +4,7 @@ import Avatar from '../Avatar';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
     LayoutDashboard, ShieldAlert, Settings, Bell, Database, Share2, LogOut,
-    Inbox, Menu, X, Sun, Moon, Monitor, PanelLeftClose, PanelLeftOpen, BookText, Code, Workflow, Search, Building2, Plus, Sparkles, Newspaper, Crosshair,
+    Inbox, Menu, X, Sun, Moon, Monitor, PanelLeftClose, PanelLeftOpen, BookText, Code, Workflow, Search, Building2, Plus, Sparkles, Newspaper, Crosshair, FileBarChart,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,6 +23,7 @@ const NAV_GROUPS = [
         { icon: Building2, label: 'Organizations', path: '/portfolio', multiTenant: true },
         { icon: ShieldAlert, label: 'Cases', path: '/cases' },
         { icon: Bell, label: 'Alerts', path: '/alerts' },
+        { icon: FileBarChart, label: 'Reports', path: '/reports' },
     ] },
     { label: 'Intel', items: [
         { icon: Database, label: 'Observables', path: '/observables' },
@@ -122,7 +123,7 @@ export default function Layout() {
     const navItem = ALL_NAV.find((i) => i.path !== '/' && location.pathname.startsWith(i.path));
     const sentence = (c: string) => c.charAt(0).toUpperCase() + c.slice(1);
     const crumbs = parts.length === 0 ? ['Overview']
-        : [navItem?.label ?? parts[0], ...parts.slice(1, 3).map((p) => (/^\d+$/.test(p) ? `#${p}` : CRUMB_LABELS[p] ?? p.replace(/[-_]/g, ' ')))];
+        : [navItem?.label ?? parts[0].replace(/[-_]/g, ' '), ...parts.slice(1, 3).map((p) => (/^\d+$/.test(p) ? `#${p}` : CRUMB_LABELS[p] ?? p.replace(/[-_]/g, ' ')))];
     const orgInitials = (tenantName ?? 'sochub').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
     const showLabels = !collapsed; // desktop labels; mobile drawer always expanded

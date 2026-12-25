@@ -172,6 +172,37 @@ def render_pdf(report: dict) -> bytes:
     return html_to_pdf(render_html(report))
 
 
+def _fmt(value, fmt="count") -> str:
+    if value is None:
+        return "—"
+    if fmt == "percent":
+        return f"{round(value * 100)}%"
+    if fmt == "duration":
+        return fmt_duration(int(value * 60))
+    return str(value)
+
+
+_ISO_CELL = re.compile(r"^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)")
+
+
+def _cell(value) -> str:
+    """A table cell: an ISO timestamp is shortened to date and minute, nothing is `None`."""
+    if value is None or value == "":
+        return "—"
+    m = _ISO_CELL.match(value) if isinstance(value, str) else None
+    return f"{m.group(1)} {m.group(2)}" if m else str(value)
+
+
+def render_custom_report_pdf(data: dict) -> bytes:
+    """A report of the Reports section as a PDF: `data` is the report, its widgets and their data
+    (app/api/v1/custom_reports.py::report_pdf)."""
+    env = _ENV.overlay()
+    env.filters.update(fmt=_fmt, cell=_cell)
+    return html_to_pdf(env.get_template("custom_report.html.j2").render(
+        r=data, brand=_brand(data),
+        font_css=Markup(font_face_css())))  # nosec B704  # nosemgrep: python.flask.security.xss.audit.explicit-unescape-with-markup.explicit-unescape-with-markup -- constant vendored CSS
+
+
 class RenderTimeout(Exception):
     pass
 
@@ -190,7 +221,7 @@ def _sem() -> asyncio.Semaphore:
     return sem
 
 
-async def render_pdf_async(report: dict) -> bytes:
+async def render_pdf_async(report: dict, render=None) -> bytes:
     """Render off the event loop, one render per process.
 
     The permit is held until the render THREAD finishes, not until the caller stops waiting:
@@ -211,7 +242,7 @@ async def render_pdf_async(report: dict) -> bytes:
             f.exception()  # mark retrieved: no "exception was never retrieved" noise
 
     try:
-        fut = asyncio.ensure_future(asyncio.to_thread(render_pdf, report))
+        fut = asyncio.ensure_future(asyncio.to_thread(render or render_pdf, report))
     except BaseException:
         sem.release()
         raise
