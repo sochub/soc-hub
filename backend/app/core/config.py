@@ -79,6 +79,14 @@ class Settings(BaseSettings):
 
     REDIS_URL: str = "redis://localhost:6379"
 
+    # Bearer token for GET /metrics (Prometheus, app/api/metrics.py). Unset or blank = the endpoint answers 404.
+    METRICS_TOKEN: Optional[str] = None
+
+    @field_validator("METRICS_TOKEN", mode="before")
+    @classmethod
+    def _blank_metrics_token_is_none(cls, v):
+        return (v.strip() or None) if isinstance(v, str) else v
+
     # Hostnames an OIDC IdP may resolve to a private address (self-hosted IdP on an
     # internal network). Exact-match, operator-controlled.
     OIDC_PRIVATE_HOSTS: list[str] = []
@@ -238,6 +246,11 @@ class Settings(BaseSettings):
             problems.append(
                 f"ENCRYPTION_KEY must be at least {_MIN_SECRET_KEY_LENGTH} characters and differ from "
                 "SECRET_KEY."
+            )
+        if self.METRICS_TOKEN and len(self.METRICS_TOKEN) < _MIN_SECRET_KEY_LENGTH:
+            problems.append(
+                f"METRICS_TOKEN must be at least {_MIN_SECRET_KEY_LENGTH} characters (leave it empty to turn "
+                "/metrics off)."
             )
         redis_password = urlsplit(self.REDIS_URL).password
         if not redis_password:
