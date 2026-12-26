@@ -43,6 +43,8 @@ Create the first admin once the stack is up:
 
 Health checks: backend `GET /health` on 8000, frontend `GET /` on 8080.
 
+Metrics: backend `GET /metrics` on 8000, off by default ([Monitoring with Prometheus](#monitoring-with-prometheus)).
+
 Both images run with a read-only root filesystem if `/tmp` is writable (backend: also `/home/app`;
 frontend: also `/etc/nginx/conf.d`, where the config templates are rendered at start).
 
@@ -112,6 +114,60 @@ another TLS proxy in front of `HTTP_PORT`.
 - Secrets: a `Secret` mounted with `envFrom`; images run fine with
   `runAsNonRoot: true`, `allowPrivilegeEscalation: false` and `readOnlyRootFilesystem: true` (see above).
   The Helm chart in `deploy/helm/sochub` does all of this, plus NetworkPolicies.
+
+## Monitoring with Prometheus
+
+`/health` only says that the API process answers. `GET /metrics` shows whether background work keeps up. It is off
+(404) until `METRICS_TOKEN` is set for the API; Prometheus sends the same value as a bearer token. Generate one with
+`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
+
+| Metric | Meaning |
+|---|---|
+| `sochub_queue_length{queue}` | Tasks waiting for a worker in `celery` (SLA checks, notifications, enrichment, AI triage) and `automation` (workflow runs, email intake) |
+| `sochub_workflow_runs{status}` | Active workflow runs: `queued`, `running`, `waiting` |
+| `sochub_alerts_pending{severity}` | Alerts waiting for triage: `critical`, `high`, `medium`, `low`, `info`, `other` |
+| `sochub_oldest_pending_alert_age_seconds` | Age of the oldest alert waiting for triage, `0` if there is none |
+| `sochub_metrics_source_up{source}` | `1` if `redis` / `postgres` answered this scrape, `0` if not |
+
+How to read them:
+
+- **`sochub_queue_length` counts waiting tasks only.** Tasks a worker has already fetched are not in it: the ones it is
+  running, the ones it prefetched (by default up to 4 per pool process) and delayed tasks (retries). A short queue
+  therefore doesn't mean idle workers, but a queue that keeps growing means they can't keep up: add worker replicas.
+- **`queued` runs are loop iterations** (`for_each`) that haven't started. Any other run is `running` from the moment it
+  is created, even while its first task still waits in the `automation` queue. `waiting` runs wait for an answer
+  or for their loop, which can take days and is not a backlog.
+- **If Redis or PostgreSQL doesn't answer within 3 seconds**, its metrics are missing (not `0`) and
+  `sochub_metrics_source_up` is `0`. The scrape itself still succeeds, so alert on that metric as well as on `up`
+  (keep `scrape_timeout`, 10 s by default, above those 3 seconds).
+- Values are totals over the whole installation; alerts and runs of deactivated organizations are not counted. No
+  organization names, alert titles, addresses or other case data are exposed.
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: sochub
+    scrape_interval: 30s
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/sochub-metrics-token   # contains the METRICS_TOKEN value
+    static_configs:
+      - targets: ["backend:8000"]
+```
+
+Every API replica returns the same installation-wide values. Scrape one of them (the service name is enough), or
+aggregate with `max`, not `sum`.
+
+**Reaching the endpoint.** Scrape the backend directly. The frontend nginx does not proxy `/metrics`, so it is not
+reachable from outside; keep it that way, because the token travels in clear text on this connection.
+
+- **Docker Compose** (`docker-compose.prod.yml`): set `METRICS_TOKEN` in `.env`. The backend publishes no
+  port, so run Prometheus in the same Docker network (`<project>_default`).
+- **Kubernetes / Helm**: pass `METRICS_TOKEN` through `extraEnv` (from a Secret you created beforehand). The chart's
+  NetworkPolicy lets only the frontend connect to the API, so add your own that allows Prometheus to reach
+  the API pods (`app.kubernetes.io/component: api`) on port 8000.
+
+Requests to `/metrics` are not written to the audit log, not even with a wrong token.
 
 ## Publishing a release (maintainers)
 

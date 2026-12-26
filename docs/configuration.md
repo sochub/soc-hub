@@ -33,6 +33,7 @@ backend and worker get `DATABASE_URL` / `REDIS_URL` built from them.
 | `ENCRYPTION_KEY` | Root key for secrets stored at rest (Slack tokens, workflow secrets, SSO/AI/enrichment credentials, two-factor seeds). **Required in production**: ≥32 chars and different from `SECRET_KEY`, or the app refuses to boot. Outside production it may be unset (with a warning); the key is then derived from `SECRET_KEY`. See [Encryption at rest and key rotation](#encryption-at-rest-and-key-rotation) | _(unset)_ |
 | `ENCRYPTION_KEYS_PREVIOUS` | Comma-separated former `ENCRYPTION_KEY` values, still accepted for decryption during a rotation | _(empty)_ |
 | `REDIS_URL` | Redis connection string. In production **must include a strong (non-default) password** | `redis://:<REDIS_PASSWORD>@redis:6379/0` (compose) |
+| `METRICS_TOKEN` | Bearer token for the Prometheus endpoint `GET /metrics`. Unset = the endpoint is off (404). In production at least 32 characters, or the app refuses to boot. See [Monitoring with Prometheus](deployment.md#monitoring-with-prometheus) | _(unset)_ |
 | `ENVIRONMENT` | Security mode: `production` \| `development` \| `test`. The credential checks above are hard failures **only** in `production`; otherwise they warn | `production` |
 | `DEBUG` | Logging only — no effect on security checks | `false` |
 | `SQL_ECHO` | Log every SQL statement (SQLAlchemy echo) | `false` |
