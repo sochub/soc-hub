@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 import redis.asyncio as aioredis
+from kombu.transport.redis import Channel as RedisChannel
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -19,8 +20,10 @@ from app.audit import middleware as mw
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal, engine
 from app.main import app
-from app.models.case import Alert
+from app.models.case import Alert, Case, CaseStatus
 from app.models.tenant import Tenant
+from app.models.tenant_mailbox import TenantMailbox
+from app.models.ticket_connection import TicketConnection
 from app.models.workflow import Workflow, WorkflowRun
 
 TOKEN = "metrics-test-token-0123456789-abcdef"
@@ -28,6 +31,9 @@ AUTH = {"Authorization": f"Bearer {TOKEN}"}
 AGE = "sochub_oldest_pending_alert_age_seconds"
 SAMPLE = re.compile(
     r'sochub_queue_length\{queue="(celery|automation)"\} \d+'
+    r'|sochub_tasks_unacked \d+'
+    r'|sochub_cases_sla_breached\{type="(response|resolution)"\} \d+'
+    r'|sochub_integration_errors\{kind="(mailbox|ticketing)"\} \d+'
     r'|sochub_workflow_runs\{status="(queued|running|waiting)"\} \d+'
     r'|sochub_alerts_pending\{severity="(critical|high|medium|low|info|other)"\} \d+'
     r'|sochub_oldest_pending_alert_age_seconds \d+(\.\d+)?'
@@ -59,7 +65,7 @@ async def scrape(c) -> dict:
 
 
 class Seed:
-    """Two organizations, one deactivated, each with the same open alerts and runs."""
+    """Two organizations, one deactivated, each with the same alerts, runs, cases and integrations."""
 
     async def __aenter__(self):
         h = self.h = secrets.token_hex(4)
@@ -82,12 +88,27 @@ class Seed:
                 db.add_all([WorkflowRun(tenant_id=t.id, workflow_id=wf.id, workflow_version=1, graph_snapshot={},
                                         status=s) for s in ("queued", "running", "running", "waiting", "succeeded",
                                                             "failed", "cancelled")])
+                # (status, response SLA missed, resolution SLA missed)
+                cases = [(CaseStatus.NEW, True, False), (CaseStatus.PENDING, True, True),
+                         (CaseStatus.OPEN, False, False), (CaseStatus.RESOLVED, True, True),
+                         (CaseStatus.CLOSED, True, True)]
+                db.add_all([Case(tenant_id=t.id, title=f"CANARY-case-{h}", status=s,
+                                 sla_response_breach_notified_at=now if response else None,
+                                 sla_resolution_breach_notified_at=now if resolution else None)
+                            for s, response, resolution in cases])
+                # failing, healthy, failing but switched off
+                db.add_all([TenantMailbox(tenant_id=t.id, name=f"CANARY-box-{h}-{i}", host=f"canary-{h}.test",
+                                          username="CANARY-user", password_enc="x", enabled=enabled, last_error=error)
+                            for i, (enabled, error) in enumerate([(True, f"CANARY-err-{h}"), (True, None),
+                                                                  (False, f"CANARY-err-{h}")])])
+                db.add(TicketConnection(tenant_id=t.id, provider="jira", base_url=f"https://canary-{h}.test",
+                                        credentials_enc="x", last_error=f"CANARY-err-{h}"))
             await db.commit()
         return self
 
     async def __aexit__(self, *_):
         async with AsyncSessionLocal() as db:
-            for model in (WorkflowRun, Workflow, Alert):
+            for model in (WorkflowRun, Workflow, Alert, Case, TenantMailbox, TicketConnection):
                 await db.execute(delete(model).where(model.tenant_id.in_(self.tenants)))
             await db.execute(delete(Tenant).where(Tenant.id.in_(self.tenants)))
             await db.commit()
@@ -128,26 +149,35 @@ def test_database_values():
         # The deactivated organization has the same rows and adds nothing.
         assert added == {'sochub_alerts_pending{severity="critical"}': 1, 'sochub_alerts_pending{severity="high"}': 2,
                          'sochub_alerts_pending{severity="other"}': 1, 'sochub_workflow_runs{status="queued"}': 1,
-                         'sochub_workflow_runs{status="running"}': 2, 'sochub_workflow_runs{status="waiting"}': 1}
+                         'sochub_workflow_runs{status="running"}': 2, 'sochub_workflow_runs{status="waiting"}': 1,
+                         'sochub_cases_sla_breached{type="response"}': 2,
+                         'sochub_cases_sla_breached{type="resolution"}': 1,
+                         'sochub_integration_errors{kind="mailbox"}': 1,
+                         'sochub_integration_errors{kind="ticketing"}': 1}
         assert 4000 * 86400 <= after[AGE] < 4000 * 86400 + 60
     run(body)
 
 
-def test_queue_lengths(monkeypatch):
+def test_queue_lengths_and_unacked(monkeypatch):
     assert metrics.QUEUES == ("celery", "automation")
+    assert metrics.UNACKED_KEY == RedisChannel.unacked_key
     # Own list names: a worker running next to the tests must not pick these entries up.
     queues = tuple(f"test-metrics-{secrets.token_hex(4)}-{i}" for i in range(2))
+    unacked = f"test-metrics-{secrets.token_hex(4)}-unacked"
     monkeypatch.setattr(metrics, "QUEUES", queues)
+    monkeypatch.setattr(metrics, "UNACKED_KEY", unacked)
 
     async def body(c):
         r = aioredis.from_url(settings.REDIS_URL)
         try:
             await r.rpush(queues[0], "a", "b", "c")
+            await r.hset(unacked, mapping={"tag-1": "x", "tag-2": "x"})
             got = await scrape(c)
         finally:
-            await r.delete(*queues)
+            await r.delete(*queues, unacked)
             await r.aclose()
         assert [got[f'sochub_queue_length{{queue="{q}"}}'] for q in queues] == [3, 0]
+        assert got["sochub_tasks_unacked"] == 2
         assert got['sochub_metrics_source_up{source="redis"}'] == 1
     run(body)
 
@@ -158,7 +188,7 @@ def test_output_has_only_fixed_labels_and_no_case_data():
             text = (await c.get("/metrics", headers=AUTH)).text
         assert "CANARY" not in text and seed.h not in text and "203.0.113.77" not in text
         samples = [line for line in text.splitlines() if not line.startswith("#")]
-        assert len(samples) == 14 and all(SAMPLE.fullmatch(line) for line in samples), text
+        assert len(samples) == 19 and all(SAMPLE.fullmatch(line) for line in samples), text
         assert text.endswith("\n")
     run(body)
 
@@ -183,8 +213,9 @@ def assert_only(got: dict, up: str, down: str, missing: tuple):
     assert not [k for k in got if k.startswith(missing)]  # left out, not 0
 
 
-REDIS_METRICS = ("sochub_queue_length",)
-DB_METRICS = ("sochub_workflow_runs", "sochub_alerts_pending", AGE)
+REDIS_METRICS = ("sochub_queue_length", "sochub_tasks_unacked")
+DB_METRICS = ("sochub_workflow_runs", "sochub_alerts_pending", AGE, "sochub_cases_sla_breached",
+              "sochub_integration_errors")
 
 
 def use_database(monkeypatch, port):
@@ -198,7 +229,7 @@ def test_redis_unreachable(monkeypatch, caplog):
     async def body(c):
         got = await scrape(c)
         assert_only(got, "postgres", "redis", REDIS_METRICS)
-        assert len([k for k in got if k.startswith(DB_METRICS)]) == 10
+        assert len([k for k in got if k.startswith(DB_METRICS)]) == 14
     run(body)
     assert "metrics: redis unavailable" in caplog.text and "hunter2" not in caplog.text
 

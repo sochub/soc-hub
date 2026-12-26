@@ -15,8 +15,10 @@ from sqlalchemy import func, select
 
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
-from app.models.case import Alert
+from app.models.case import Alert, Case, CaseStatus
 from app.models.tenant import Tenant
+from app.models.tenant_mailbox import TenantMailbox
+from app.models.ticket_connection import TicketConnection
 from app.models.workflow import WorkflowRun
 from app.schemas.case import ALERT_SEVERITIES
 from app.worker import AUTOMATION_QUEUE, celery_app
@@ -26,7 +28,10 @@ router = APIRouter()
 
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 QUEUES = (celery_app.conf.task_default_queue, AUTOMATION_QUEUE)
+UNACKED_KEY = "unacked"  # kombu's hash of tasks delivered to a worker and not acknowledged, all queues together
 ACTIVE_RUN_STATUSES = ("queued", "running", "waiting")
+OPEN_CASE_STATUSES = tuple(s for s in CaseStatus if s not in (CaseStatus.RESOLVED, CaseStatus.CLOSED))
+INTEGRATIONS = {"mailbox": TenantMailbox, "ticketing": TicketConnection}
 # Whole-scrape budget; must stay below Prometheus' default scrape_timeout (10 s).
 COLLECT_TIMEOUT_SECONDS = 3.0
 
@@ -56,10 +61,15 @@ async def _collect_redis() -> str:
     try:
         # Celery's Redis transport keeps each queue in a list of the same name; an empty queue has no key (0).
         lengths = [await r.llen(queue) for queue in QUEUES]
+        unacked = await r.hlen(UNACKED_KEY)
     finally:
         await r.aclose()
-    return _family("sochub_queue_length", "Background tasks waiting for a worker (excludes tasks a worker holds).",
-                   [(f'{{queue="{q}"}}', n) for q, n in zip(QUEUES, lengths)])
+    return "".join((
+        _family("sochub_queue_length", "Background tasks waiting for a worker (excludes tasks a worker holds).",
+                [(f'{{queue="{q}"}}', n) for q, n in zip(QUEUES, lengths)]),
+        _family("sochub_tasks_unacked", "Background tasks a worker holds and has not acknowledged (all queues).",
+                [("", unacked)]),
+    ))
 
 
 async def _collect_postgres() -> str:
@@ -67,7 +77,8 @@ async def _collect_postgres() -> str:
     # counted, they would hold the numbers up for good.
     active = select(Tenant.id).where(Tenant.is_active.isnot(False))
     async with AsyncSessionLocal() as db:
-        # Both filters are indexed (ix_alerts_status, ix_workflow_runs_status), so cost follows the open backlog.
+        # The status filters are indexed (ix_alerts_status, ix_workflow_runs_status, ix_cases_status), so cost follows
+        # the open backlog. The integration tables hold a few rows per organization.
         alerts = (await db.execute(
             select(Alert.severity, func.count(), func.min(Alert.created_at))
             .where(Alert.status == "pending", Alert.tenant_id.in_(active)).group_by(Alert.severity))).all()
@@ -75,6 +86,14 @@ async def _collect_postgres() -> str:
             select(WorkflowRun.status, func.count())
             .where(WorkflowRun.status.in_(ACTIVE_RUN_STATUSES), WorkflowRun.tenant_id.in_(active))
             .group_by(WorkflowRun.status))).all())
+        # Stamped by the SLA sweep, which applies each organization's targets, and never cleared.
+        response, resolution = (await db.execute(
+            select(func.count(Case.sla_response_breach_notified_at), func.count(Case.sla_resolution_breach_notified_at))
+            .where(Case.status.in_(OPEN_CASE_STATUSES), Case.tenant_id.in_(active)))).one()
+        failing = {kind: (await db.execute(
+            select(func.count()).select_from(model)
+            .where(model.enabled.is_(True), model.last_error.isnot(None), model.tenant_id.in_(active)))).scalar_one()
+            for kind, model in INTEGRATIONS.items()}
 
     # The column is free text; the API only accepts ALERT_SEVERITIES. Anything else must not become a label.
     pending = dict.fromkeys((*ALERT_SEVERITIES, "other"), 0)
@@ -89,6 +108,10 @@ async def _collect_postgres() -> str:
                 [(f'{{severity="{s}"}}', n) for s, n in pending.items()]),
         _family("sochub_oldest_pending_alert_age_seconds", "Age of the oldest alert waiting for triage (0: none).",
                 [("", round(age, 3))]),
+        _family("sochub_cases_sla_breached", "Open cases that missed an SLA target.",
+                [('{type="response"}', response), ('{type="resolution"}', resolution)]),
+        _family("sochub_integration_errors", "Enabled integrations whose last run failed.",
+                [(f'{{kind="{k}"}}', n) for k, n in failing.items()]),
     ))
 
 

@@ -124,23 +124,30 @@ another TLS proxy in front of `HTTP_PORT`.
 | Metric | Meaning |
 |---|---|
 | `sochub_queue_length{queue}` | Tasks waiting for a worker in `celery` (SLA checks, notifications, enrichment, AI triage) and `automation` (workflow runs, email intake) |
+| `sochub_tasks_unacked` | Tasks workers have fetched and not acknowledged yet, both queues together |
 | `sochub_workflow_runs{status}` | Active workflow runs: `queued`, `running`, `waiting` |
 | `sochub_alerts_pending{severity}` | Alerts waiting for triage: `critical`, `high`, `medium`, `low`, `info`, `other` |
 | `sochub_oldest_pending_alert_age_seconds` | Age of the oldest alert waiting for triage, `0` if there is none |
+| `sochub_cases_sla_breached{type}` | Open cases that missed their `response` / `resolution` SLA target |
+| `sochub_integration_errors{kind}` | Enabled integrations whose last run failed: `mailbox` (email intake), `ticketing` |
 | `sochub_metrics_source_up{source}` | `1` if `redis` / `postgres` answered this scrape, `0` if not |
 
 How to read them:
 
-- **`sochub_queue_length` counts waiting tasks only.** Tasks a worker has already fetched are not in it: the ones it is
-  running, the ones it prefetched (by default up to 4 per pool process) and delayed tasks (retries). A short queue
-  therefore doesn't mean idle workers, but a queue that keeps growing means they can't keep up: add worker replicas.
+- **`sochub_queue_length` counts waiting tasks only**, not those a worker has already fetched. A short queue therefore
+  doesn't mean idle workers, but a queue that keeps growing means they can't keep up: add worker replicas.
+- **`sochub_tasks_unacked` is not "running right now".** It covers prefetched tasks (by default up to 4 per pool
+  process), delayed ones (retries) and running ones that are acknowledged at the end, such as workflow steps. Other
+  tasks leave it as soon as they start. After a worker crash its tasks stay in it until they are redelivered.
+- **`sochub_cases_sla_breached` follows the SLA sweep**, which runs every 5 minutes in a worker. A case stays counted
+  until it is resolved or closed, even if it was acknowledged late in the meantime.
 - **`queued` runs are loop iterations** (`for_each`) that haven't started. Any other run is `running` from the moment it
   is created, even while its first task still waits in the `automation` queue. `waiting` runs wait for an answer
   or for their loop, which can take days and is not a backlog.
 - **If Redis or PostgreSQL doesn't answer within 3 seconds**, its metrics are missing (not `0`) and
   `sochub_metrics_source_up` is `0`. The scrape itself still succeeds, so alert on that metric as well as on `up`
   (keep `scrape_timeout`, 10 s by default, above those 3 seconds).
-- Values are totals over the whole installation; alerts and runs of deactivated organizations are not counted. No
+- Values are totals over the whole installation; database values leave out deactivated organizations. No
   organization names, alert titles, addresses or other case data are exposed.
 
 ```yaml
