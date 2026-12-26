@@ -7,6 +7,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 import app.db.base  # noqa: F401 — register all models
 from app.api import deps
 from app.api.api import api_router
+from app.api.metrics import router as metrics_router
 from app.audit.middleware import AuditMiddleware
 from app.core.config import settings
 from app.core.log_redaction import install_access_log_redaction
@@ -75,6 +76,7 @@ app.add_middleware(AuditMiddleware)
 
 app.add_exception_handler(VersionConflict, version_conflict_handler)
 app.include_router(api_router, prefix="/api/v1")
+app.include_router(metrics_router)  # GET /metrics: 404 unless METRICS_TOKEN is set
 
 
 @app.get("/api/v1/openapi.json", include_in_schema=False, dependencies=[Depends(deps.get_current_active_user)])

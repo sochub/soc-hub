@@ -45,6 +45,17 @@ def test_production_rejects_default_db_password(url):
         _settings(DATABASE_URL=url)
 
 
+def test_production_rejects_short_metrics_token():
+    with pytest.raises(ValueError, match="METRICS_TOKEN"):
+        _settings(METRICS_TOKEN="short")
+    assert _settings(METRICS_TOKEN=STRONG).METRICS_TOKEN == STRONG
+
+
+@pytest.mark.parametrize("blank", [None, "", "  "])
+def test_blank_metrics_token_means_off(blank):
+    assert _settings(METRICS_TOKEN=blank).METRICS_TOKEN is None
+
+
 def test_debug_does_not_relax_production_guard():
     with pytest.raises(ValueError, match="DATABASE_URL"):
         _settings(DEBUG=True, DATABASE_URL=DEV_DB)
