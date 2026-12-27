@@ -106,7 +106,7 @@ comments, containment and status changes.
 
 ### 🔇 Alerts and suppression
 
-Known noise is auto-dismissed at ingest by expiring, auditable rules. **Suppress similar** on an alert pre-fills one.
+Known noise is auto-dismissed at ingest by expiring, auditable rules. **Suppress similar** on an alert pre-fills one, and a rule can be run over the alerts already pending.
 
 <table>
 <tr>

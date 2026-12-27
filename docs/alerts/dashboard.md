@@ -10,7 +10,7 @@ starting point for a shift; every widget opens the Alerts list filtered to what 
 | Most frequent detections | The ten kinds of alert with the most alerts, with how many were high or critical |
 | Top devices | The ten hosts with the most alerts; **High or critical only** ranks them by those instead |
 | By source, by severity | Where the alerts came from and how severe the senders rated them |
-| Suppression rules that matched | The rules that dismissed alerts at ingest, most hits first |
+| Suppression rules that matched | The rules that dismissed alerts, at ingest or when run on pending alerts, most hits first |
 | Pending alerts, by age | Every pending alert, whenever it arrived: under 1 hour, 1 to 4, 4 to 24, over 24, and the five oldest |
 
 **Period and filters.** Last hour, 24 hours (the default), 7 days or a custom range, with optional automatic

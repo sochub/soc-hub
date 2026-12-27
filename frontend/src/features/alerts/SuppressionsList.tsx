@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Plus, Trash2, X, Search } from 'lucide-react';
+import { Play, Plus, Trash2, X, Search } from 'lucide-react';
 import { api } from '../../api/client';
 import { cn } from '../../lib/utils';
 import { Button, Input, Select, Skeleton, ErrorState, EmptyState, Badge, fieldClass, useConfirm } from '../../components/ui';
@@ -13,7 +13,9 @@ type Rule = {
     id: number; name: string; reason: string | null; conditions: Condition[]; enabled: boolean;
     expires_at: string | null; hit_count: number; last_hit_at: string | null; created_from_alert_id: number | null;
 };
-type Preview = { scanned: number; matched: number; sample: { id: number; title: string; source: string; status: string }[] };
+type Sample = { id: number; title: string; source: string; status: string };
+type Preview = { scanned: number; matched: number; sample: Sample[] };
+type RunPreview = { matched: number; skipped_reopened: number; max_per_run: number; sample: Sample[] };
 
 const EXPIRY: [string, number | null][] = [['7 days', 7], ['30 days', 30], ['90 days', 90], ['Never', null]];
 const field = fieldClass();
@@ -22,7 +24,21 @@ const apiError = (err: unknown, fallback: string) => {
     return typeof d === 'string' ? d : fallback;
 };
 const expired = (r: Rule) => !!r.expires_at && new Date(r.expires_at) < new Date();
+const pendingAlerts = (n: number) => `${n.toLocaleString()} pending ${n === 1 ? 'alert' : 'alerts'}`;
+const skippedNote = (n: number) => n > 0 && `${pendingAlerts(n)} left alone: matching, but reopened by a person.`;
 
+function SampleList({ sample }: { sample: Sample[] }) {
+    return <>{sample.map((a) => <p key={a.id} className="font-mono text-fg-3 truncate">#{a.id} · {a.source} · {a.title}</p>)}</>;
+}
+
+/** aria-disabled when off, like the delete button: a disabled button would never show its tooltip. */
+function RunButton({ off, busy, onRun }: { off: boolean; busy: boolean; onRun: () => void }) {
+    const label = off ? 'Can’t run: the rule is disabled or expired' : 'Run on pending alerts';
+    return (
+        <button onClick={() => { if (!off) onRun(); }} disabled={busy} aria-disabled={off} title={label} aria-label={label}
+            className={cn('text-muted', off ? 'opacity-30 cursor-not-allowed' : 'hover:text-accent disabled:opacity-30')}><Play size={13} /></button>
+    );
+}
 
 function RuleForm({ fromAlert, onDone }: { fromAlert: { id: number; source: string; title: string; payload: unknown } | null; onDone: () => void }) {
     const qc = useQueryClient();
@@ -96,7 +112,7 @@ function RuleForm({ fromAlert, onDone }: { fromAlert: { id: number; source: stri
                         Would have suppressed <strong>{preview.data.matched}</strong> of the last {preview.data.scanned} alerts.
                         {preview.data.matched > preview.data.scanned / 2 && ' That is most of your alerts: check the conditions are narrow enough.'}
                     </p>
-                    {preview.data.sample.map((a) => <p key={a.id} className="font-mono text-fg-3 truncate">#{a.id} · {a.source} · {a.title}</p>)}
+                    <SampleList sample={preview.data.sample} />
                 </div>
             )}
             {(save.isError || preview.isError) && <p role="alert" className="text-xs text-severity-critical">{apiError(save.error ?? preview.error, 'Check the conditions.')}</p>}
@@ -133,6 +149,38 @@ export default function SuppressionsList() {
     const refresh = () => qc.invalidateQueries({ queryKey: ['suppressions'] });
     const toggle = useMutation({ mutationFn: async (r: Rule) => api.put(`/suppressions/${r.id}`, { enabled: !r.enabled }), onSuccess: refresh });
     const remove = useMutation({ mutationFn: async (id: number) => api.delete(`/suppressions/${id}`), onSuccess: refresh });
+    const run = useMutation({
+        mutationFn: async (r: Rule) => {
+            const p = (await api.get(`/suppressions/${r.id}/run-preview`)).data as RunPreview;
+            if (!p.matched) return { dismissed: 0, more: false, skipped: p.skipped_reopened };
+            const ok = await confirm({
+                title: 'Run this rule on pending alerts?',
+                confirmLabel: `Dismiss ${Math.min(p.matched, p.max_per_run).toLocaleString()}`,
+                body: (
+                    <div className="space-y-2">
+                        <p>
+                            “{r.name}” matches <strong>{pendingAlerts(p.matched)}</strong>.
+                            {p.matched > p.max_per_run && ` One run dismisses up to ${p.max_per_run.toLocaleString()}.`} Alerts in a case are not touched.
+                        </p>
+                        <div className="text-xs rounded-md border border-line bg-raised p-2.5 space-y-1">
+                            <SampleList sample={p.sample} />
+                            {p.matched > p.sample.length && <p className="text-muted">and {(p.matched - p.sample.length).toLocaleString()} more</p>}
+                        </div>
+                        {p.skipped_reopened > 0 && <p className="text-xs text-fg-3">{skippedNote(p.skipped_reopened)}</p>}
+                        <p className="text-xs text-fg-3">
+                            To undo, reopen the alerts one by one. Workflows they already started keep running.
+                            {r.hit_count === 0 && ' Afterwards the rule can only be disabled, not deleted.'}
+                        </p>
+                    </div>
+                ),
+            });
+            if (!ok) return null;
+            const done = (await api.post(`/suppressions/${r.id}/run`)).data as { dismissed: number; more: boolean };
+            return { ...done, skipped: p.skipped_reopened };
+        },
+        // Also after a failure: what was dismissed before it stays dismissed.
+        onSettled: () => { refresh(); qc.invalidateQueries({ queryKey: ['alerts'] }); },
+    });
     const close = () => { setCreating(false); if (fromId) setParams({}); };
 
     return (
@@ -148,9 +196,9 @@ export default function SuppressionsList() {
                     <Button size="sm" onClick={() => setCreating(true)}><Plus size={12} aria-hidden /> New rule</Button>
                 )}
             </div>
-            <p className="text-sm text-fg-3 max-w-[80ch]">Known noise is auto-dismissed at ingest and kept for the record. A rule that has suppressed alerts can only be disabled; disabled rules are hidden unless you choose to show them.</p>
+            <p className="text-sm text-fg-3 max-w-[80ch]">Known noise is auto-dismissed at ingest and kept for the record. Run a rule to dismiss matching alerts that are already pending. A rule that has suppressed alerts can only be disabled; disabled rules are hidden unless you choose to show them.</p>
             {formOpen && <RuleForm key={fromAlert?.id ?? 'new'} fromAlert={fromAlert ?? null} onDone={close} />}
-            {(toggle.isError || remove.isError) && <p role="alert" className="text-xs text-severity-critical">{apiError(toggle.error ?? remove.error, 'Could not change the rule.')}</p>}
+            {(toggle.isError || remove.isError || run.isError) && <p role="alert" className="text-xs text-severity-critical">{apiError(toggle.error ?? remove.error ?? run.error, run.isError ? 'Could not run the rule.' : 'Could not change the rule.')}</p>}
             {isError ? <ErrorState message="Could not load suppression rules." onRetry={() => refetch()} /> : isLoading ? <Skeleton rows={4} /> : !rules.length ? (
                 <EmptyState title="No suppression rules yet" body="Use “Suppress similar” on an alert you dismissed as noise." />
             ) : (
@@ -166,6 +214,7 @@ export default function SuppressionsList() {
                                 <span className="text-xs text-muted">{r.expires_at ? `expires ${new Date(r.expires_at).toLocaleDateString()}` : 'never expires'}</span>
                                 {canEdit && (
                                     <span className="ml-auto flex items-center gap-3">
+                                        <RunButton off={!r.enabled || expired(r)} busy={run.isPending} onRun={() => run.mutate(r)} />
                                         <label className="flex items-center gap-1.5 text-xs text-fg-2">
                                             <input type="checkbox" checked={r.enabled} onChange={() => toggle.mutate(r)} /> Enabled
                                         </label>
@@ -179,6 +228,12 @@ export default function SuppressionsList() {
                             </div>
                             <p className="mt-1 text-xs font-mono text-fg-2">{r.conditions.map(describe).join('  AND  ')}</p>
                             {r.reason && <p className="mt-1 text-xs text-fg-3">{r.reason}</p>}
+                            {run.data && run.variables?.id === r.id && (
+                                <p role="status" className="mt-1 text-xs text-fg-2 num">
+                                    {run.data.dismissed ? `Dismissed ${pendingAlerts(run.data.dismissed)}.` : 'No pending alert to dismiss.'}
+                                    {run.data.more && ' More match: run the rule again to continue.'} {skippedNote(run.data.skipped)}
+                                </p>
+                            )}
                         </article>
                     ))}
                 </div>
