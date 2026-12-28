@@ -27,6 +27,7 @@ import WarRoomPill from './WarRoomPill';
 import CaseContainment from './CaseContainment';
 import OpenWarRoomModal from './OpenWarRoomModal';
 import WarRoomSuggestions from './WarRoomSuggestions';
+import CaseAlerts from './CaseAlerts';
 import IncidentOverview from './IncidentOverview';
 import GuestsPanel from '../guests/GuestsPanel';
 import type { User, CaseEditPayload } from '../../types';
@@ -419,6 +420,7 @@ export default function CaseDetail() {
                                 <div className="space-y-6">
                                     <IncidentOverview caseData={caseData} tz={me?.timezone} canEdit={canSeeGuests}
                                         onOpenInvestigation={(eid) => document.getElementById(`case-event-${eid}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })} />
+                                    <CaseAlerts key={id} caseId={parseInt(id)} tz={me?.timezone} canEdit={canSeeGuests} />
                                     <CaseTimeline caseId={parseInt(id)} activity={caseData.timeline_events ?? []} />
                                 </div>
                             )}

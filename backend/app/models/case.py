@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, Integer, String, Enum, ForeignKey, DateTime, Text, JSON, UniqueConstraint, Index
+from sqlalchemy import Boolean, Column, Integer, String, Enum, ForeignKey, DateTime, Text, JSON, UniqueConstraint, Index, text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import expression, func
 from app.db.base_class import Base
@@ -92,6 +92,7 @@ class Alert(Base):
         Index("ix_alerts_tenant_fingerprint", "tenant_id", "fingerprint"),  # pre-triage history lookups
         Index("ix_alerts_tenant_priority", "tenant_id", "priority"),  # sort by priority
         Index("ix_alerts_tenant_device", "tenant_id", "device"),  # dashboard: top devices
+        Index("ix_alerts_case_id", "case_id", postgresql_where=text("case_id IS NOT NULL")),  # a case's alerts, milestones
     )
 
     id = Column(Integer, primary_key=True, index=True)

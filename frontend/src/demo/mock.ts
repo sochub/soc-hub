@@ -81,7 +81,7 @@ const t = (v: unknown) => Date.parse(String(v));
 const pretriageAction = (a: Row) => (a.pretriage as { action?: string | null } | null | undefined)?.action ?? null;
 
 const LISTS: Record<string, (r: Row, p: P, me?: number) => boolean> = {
-    '/alerts/': (a, p) => ['status', 'severity', 'source'].every((k) => p[k] == null || a[k] === p[k])
+    '/alerts/': (a, p) => ['status', 'severity', 'source', 'case_id'].every((k) => p[k] == null || a[k] === p[k])
         && (p.received_from == null || t(a.created_at) >= t(p.received_from))
         && (p.received_before == null || t(a.created_at) < t(p.received_before))
         && (p.kind == null || String(a.fingerprint ?? `${a.source}|${a.title}`.toLowerCase()) === p.kind)

@@ -116,6 +116,7 @@ async def read_alerts(
         "Only alerts that alert pre-triage promoted or dismissed by itself.")),
     kind: Optional[str] = Query(None, max_length=300, description="One kind of alert, as the dashboard groups them."),
     device: Optional[str] = Query(None, max_length=200, description="Alerts about this host."),
+    case_id: Optional[int] = Query(None, ge=1, le=2_147_483_647, description="Alerts promoted into this case."),
     current_user: User = Depends(deps.get_current_active_user),
     tenant_id: int = Depends(deps.get_effective_tenant_id),
 ) -> Any:
@@ -137,6 +138,8 @@ async def read_alerts(
         q = q.where(alert_dashboard.kind_clause(kind))
     if device:
         q = q.where(alert_dashboard.device_clause(device))
+    if case_id:
+        q = q.where(Alert.case_id == case_id)
     if pretriage_action:
         acted = Alert.pretriage["action"].as_string()
         q = q.where(acted.isnot(None) if pretriage_action == "any" else acted == pretriage_action)
