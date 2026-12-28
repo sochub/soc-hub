@@ -116,6 +116,42 @@ export default function WidgetView({ widget, data, onMetric }: {
             </div>
         );
     }
+    if (data.kind === 'matrix') {
+        if (!data.columns.some((c) => c.cases || c.briefs)) return <><Empty />{note}</>;
+        const top = Math.max(1, ...data.columns.map((c) => c.cases));
+        // Heat: the share of the busiest tactic, as accent tint. Text stays the normal foreground at every step.
+        const heat = (n: number) => (n ? { background: `color-mix(in oklab, ${tok('accent')} ${Math.round(10 + 32 * (n / top))}%, transparent)` } : undefined);
+        const briefs = (n: number) => (n ? <span className="block text-[11px] text-fg-3">{n} matched brief{n === 1 ? '' : 's'}</span> : null);
+        return (
+            <div>
+                <div className="overflow-x-auto pb-1" tabIndex={0} role="group" aria-label="ATT&CK tactics, in kill-chain order">
+                    <div className="grid grid-flow-col auto-cols-[minmax(5.5rem,1fr)] gap-1">
+                        {data.columns.map((col) => (
+                            <div key={col.key} className="min-w-0 space-y-1.5">
+                                <button type="button" disabled={!col.cases} onClick={() => onMetric(col.metric, col.name)} style={heat(col.cases)}
+                                    title={col.cases ? `Show the ${col.cases} case${col.cases === 1 ? '' : 's'}` : undefined}
+                                    className={cn('w-full rounded-sm border border-line p-2 text-left', col.cases ? 'hover:border-accent' : 'text-fg-3')}>
+                                    <span className="block text-xs font-medium leading-tight">{col.name}</span>
+                                    <span className="num mt-1 block text-xl font-semibold leading-none">{col.cases}</span>
+                                    <span className="block text-[11px] text-fg-3">case{col.cases === 1 ? '' : 's'}</span>
+                                    {briefs(col.briefs)}
+                                </button>
+                                {col.techniques.map((t) => (
+                                    <button key={t.id} type="button" disabled={!t.cases} onClick={() => onMetric(t.metric, `${t.id} ${t.name}`)} style={heat(t.cases)}
+                                        className={cn('w-full rounded-sm border p-1.5 text-left text-xs leading-tight', t.cases ? 'border-line hover:border-accent' : 'border-dashed border-line text-fg-3')}>
+                                        <span className="flex justify-between gap-1"><span className="num text-[11px]">{t.id}</span>{t.cases > 0 && <span className="num font-semibold">{t.cases}</span>}</span>
+                                        <span className="block hyphens-auto break-words text-[11px]" lang="en">{t.name}</span>
+                                        {briefs(t.briefs)}
+                                    </button>
+                                ))}
+                            </div>
+                        ))}
+                    </div>
+                </div>
+                {note}
+            </div>
+        );
+    }
     if (!data.rows.length) return <><Empty />{note}</>;
     return (
         <div className="overflow-x-auto">
@@ -124,13 +160,14 @@ export default function WidgetView({ widget, data, onMetric }: {
                 <tbody className="divide-y divide-line">
                     {data.rows.map((row, r) => {
                         const caseId = data.case_ids?.[r], alertId = data.alert_ids?.[r], metric = data.metrics?.[r];
+                        const counted = row.findIndex((x) => typeof x === 'number'); // the number the cases are behind
                         return (
                             <tr key={r}>
                                 {row.map((cell, c) => (
                                     <td key={c} className={cn('py-1.5 pr-3 align-top break-words', typeof cell === 'number' ? 'num text-fg' : 'text-fg-2')}>
                                         {c === 0 && caseId ? <Link to={`/cases/${caseId}`} className="text-accent hover:underline">{cell}</Link>
                                             : c === 0 && alertId ? <Link to={`/alerts?alert=${alertId}`} className="text-accent hover:underline">{cell}</Link>
-                                            : metric && typeof cell === 'number' && cell > 0
+                                            : metric && c === counted && typeof cell === 'number' && cell > 0
                                                 ? <button type="button" className="num text-accent hover:underline" title="Show these cases" onClick={() => onMetric(metric, String(row[0]))}>{cell}</button>
                                                 : typeof cell === 'string' && ISO.test(cell) ? new Date(cell).toLocaleString() : cell ?? '—'}
                                     </td>

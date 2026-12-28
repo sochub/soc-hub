@@ -1,7 +1,7 @@
 """Investigation timeline: dated incident events per case, distinct from the activity log."""
 from typing import Any, List
 from zoneinfo import ZoneInfo
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,8 +12,8 @@ from app.models.case_artifact import CaseArtifact
 from app.models.case_event import CaseEvent
 from app.models.user import User
 from app.schemas.case_event import (CaseEventCreate, CaseEventOut, CaseEventUpdate, EventSuggestRequest,
-                                   EventSuggestResponse)
-from app.services import case_records, timeline_suggest
+                                   EventSuggestResponse, TechniqueOut)
+from app.services import attack_rollup, case_records, timeline_suggest
 from app.utils.versioning import check_version
 
 router = APIRouter()
@@ -49,6 +49,22 @@ async def list_events(
     res = await db.execute(select(CaseEvent).where(CaseEvent.case_id == case_id)
                            .order_by(CaseEvent.event_date, CaseEvent.id))
     return res.scalars().all()
+
+
+@router.get("/{case_id}/events/techniques", response_model=List[TechniqueOut])
+async def techniques(
+    case_id: int,
+    text: str = Query("", max_length=4000, description="Event text: the answer is then the techniques it mentions."),
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: User = Depends(deps.get_current_active_user),
+    tenant_id: int = Depends(deps.get_effective_tenant_id),
+) -> Any:
+    """The ATT&CK techniques of the built-in reference, to pick one for an event. With `text`, only the ones
+    that text mentions (matched by keywords, best first). Any valid technique id can still be typed."""
+    await _get_case(db, case_id, tenant_id)
+    known = attack_rollup.TECHNIQUES
+    ids = attack_rollup.mentioned(text) if text.strip() else list(known)
+    return [{"id": i, "name": known[i][0], "tactic": known[i][1]} for i in ids]
 
 
 @router.post("/{case_id}/events", response_model=CaseEventOut, status_code=201)

@@ -7,6 +7,8 @@ one period, each in one of a few shapes the screen and the PDF both know how to 
   bars    {"rows": [{"label", "value"}], "style": bar|pie}
   series  {"labels": [...], "series": [{"name", "values": [...]}], "format"}
   table   {"columns": [...], "rows": [[...]], "case_ids": [id|None], "metrics": [key|None]}
+  matrix  {"columns": [{"id", "name", "cases", "events", "briefs", "metric", "techniques": [{"id", "name", "cases",
+          "briefs", "metric"}]}], "briefs_matched"}: the ATT&CK tactics in kill-chain order
   static  heading, text and divider carry their content in the config
 
 `metric` is a key of the leadership report (app/services/leadership_report.py): the cases behind that number.
@@ -20,7 +22,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.case import CASE_OUTCOMES, Alert, Case, CaseSeverity, CaseStatus
-from app.services import alert_dashboard, leadership_report
+from app.reports.milestones import fmt_duration
+from app.services import alert_dashboard, attack_rollup, leadership_report
 
 MAX_WIDGETS = 40
 MAX_TEXT = 5000
@@ -76,6 +79,9 @@ class Context:
 
     async def alerts(self) -> dict:
         return await self.once("alerts", lambda: alert_dashboard.dashboard(self.db, self.tenant_id, self.lo, self.hi))
+
+    async def attack(self) -> dict:
+        return await self.once("attack", lambda: attack_rollup.rollup(self.db, self.tenant_id, self.lo, self.hi))
 
     async def count(self, model, col, lo: datetime, hi: datetime, *where) -> int:
         return (await self.db.execute(select(func.count()).select_from(model).where(
@@ -220,6 +226,27 @@ async def _found_by(ctx: Context, cfg: dict) -> dict:
             "metrics": [f"source:{s['source']}" for s in r["found_by"]]}
 
 
+def _attack_note(r: dict) -> str:
+    return attack_rollup.NOTE + ("" if r["briefs_matched"] else " Matching briefs with your observables is off.")
+
+
+async def _attack_matrix(ctx: Context, cfg: dict) -> dict:
+    r = await ctx.attack()
+    return {"kind": "matrix", "columns": r["tactics"], "briefs_matched": r["briefs_matched"], "note": _attack_note(r)}
+
+
+async def _attack_techniques(ctx: Context, cfg: dict) -> dict:
+    r = await ctx.attack()
+    names = {key: name for key, name, _ in attack_rollup.TACTICS}
+    rows = r["techniques"][:25]
+    return {"kind": "table",
+            "columns": ["Technique", "Tactic", "Cases", "Median to contain", "Avoidable", "Matched briefs"],
+            "rows": [[f"{t['id']} {t['name']}".strip(), names.get(t["tactic"], ""), t["cases"],
+                      fmt_duration(int(t["contain_minutes"] * 60)) if t["contain_minutes"] is not None else None,
+                      "yes" if t["avoidable"] else "", t["briefs"]] for t in rows],
+            "metrics": [t["metric"] if t["cases"] else None for t in rows], "note": _attack_note(r)}
+
+
 def _alert_table(key: str, columns: List[str], cells: Callable[[dict], list]):
     async def fn(ctx: Context, cfg: dict) -> dict:
         return {"kind": "table", "columns": columns, "rows": [cells(r) for r in (await ctx.alerts())[key]]}
@@ -344,6 +371,10 @@ _add("sla_met", "SLA met", "Outcomes", "Share of closed cases without an SLA bre
 _add("root_causes", "Top root causes", "Outcomes", "The most frequent root causes of closed cases, repeats flagged.",
      _root_causes)
 _add("found_by", "How incidents were found", "Outcomes", "Closed cases by their source.", _found_by)
+_add("attack_matrix", "ATT&CK matrix", "Outcomes", "The ATT&CK tactics and techniques seen in cases, next to the ones "
+     "in security briefs that matched your observables.", _attack_matrix, width="full")
+_add("attack_techniques", "ATT&CK techniques", "Outcomes", "Techniques seen in cases, ranked: cases, median time to "
+     "contain, whether any was avoidable.", _attack_techniques, width="full")
 _add("cases_created", "Cases opened", "Cases", "Cases opened in the period.", _case_count(Case.created_at))
 _add("cases_closed", "Cases closed", "Cases", "Cases closed in the period.", _case_count(Case.resolved_at))
 _add("open_backlog", "Open backlog", "Cases", "Cases open right now.", _open_backlog)
@@ -447,6 +478,8 @@ LEADERSHIP_TEMPLATE = [
     {"type": "time_to_contain"}, {"type": "time_to_recover"}, {"type": "avoidable_rate"}, {"type": "proactive_rate"},
     {"type": "false_positive_rate"}, {"type": "sla_met"}, {"type": "root_causes"}, {"type": "found_by"},
     {"type": "trend", "config": {"metric": "time_to_contain", "periods": 6}},
+    {"type": "heading", "config": {"text": "ATT&CK: seen in our cases"}},
+    {"type": "attack_matrix"}, {"type": "attack_techniques"},
 ]
 TEMPLATES = {"leadership": ("Leadership report", "Outcomes of the period against the period before. Nothing in it is "
                             "per analyst.", LEADERSHIP_TEMPLATE)}

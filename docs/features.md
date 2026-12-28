@@ -36,11 +36,24 @@ Figures are shown next to the period of the same length before it. The period ch
 
 | Widgets | What they show |
 |---|---|
-| Outcomes | Median detected to contained and detected to recovered, avoidable rate, found proactively, false positive rate, SLA met, top root causes (a **repeat** is a root cause on more than one case), how incidents were found |
+| Outcomes | Median detected to contained and detected to recovered, avoidable rate, found proactively, false positive rate, SLA met, top root causes (a **repeat** is a root cause on more than one case), how incidents were found, **ATT&CK matrix** and **ATT&CK techniques** (below) |
 | Cases | Opened, closed, open backlog, time to acknowledge and to resolve, opened against closed over time, by severity, by outcome, backlog by age |
 | Alerts | Received, over time, by source, by severity, noisiest detections and devices, suppression rules that matched |
 | Custom | **Trend**: one figure over the last 2 to 12 periods of the same length. **Custom chart**: cases or alerts counted by a field you pick (status, severity, source, outcome, root cause, avoidable, device, or by day, week or month), as bars or a pie, with optional filters. **Custom table**: a list of cases or alerts with the columns you pick, up to 50 rows |
 | Layout | Heading, text, divider |
+
+**ATT&CK widgets.** The matrix shows the twelve ATT&CK tactics in order, each with the number of cases it was seen
+in and the techniques recorded under it; the darker the cell, the more cases. The techniques widget ranks them:
+cases, median time from detected to contained, whether any of the cases was marked avoidable. A click on a cell
+or a count lists the cases behind it. Both are part of the Leadership report template.
+
+- They show what was **seen in our cases**: what analysts recorded on investigation events (the event's category is
+  the tactic, its technique the technique). It is not a measure of what you can detect.
+- A case counts when one of its events with that tactic or technique is dated in the period.
+- **Matched briefs** counts the security briefs published in the period that match one of your observables and
+  mention the technique. A brief names no technique itself, so its title and summary are compared with the
+  keywords of the built-in reference: read it as "worth a look", not as a classification. A technique only briefs
+  mention is shown with a dashed border. The count is empty when brief matching is off for the organization.
 
 How the outcome figures are counted:
 
@@ -87,8 +100,11 @@ Create and work security cases with severity/status, tags, a description, attach
 - **Activity**: the incident glance on top, then one chronological feed of everything: investigation events (what
   happened, dated when it happened, with an ATT&CK category), notes and comments (@mentions, guest sharing, edit),
   ticket comments and status, containment, and system changes. **Add note** (stamped now) and **Add event** (dated
-  when it happened; the category picker explains each category). Filter by **All / Story / Notes & changes**, by
-  text (`category:`, `tag:`, `artifact:`…) or **Pinned**; export to CSV; **Suggest** drafts events from alerts and notes.
+  when it happened; the category picker explains each category). An event can also carry an **ATT&CK technique**
+  (such as `T1566.002`): pick one from the built-in reference, type any valid id, or press **Suggest** to have it
+  read from the event's title and text. Filter by **All / Story / Notes & changes**, by text (`category:`,
+  `technique:`, `tag:`, `artifact:`…) or **Pinned**; export to CSV; **Suggest** drafts events from alerts and notes,
+  each with a technique when the text shows one.
 - **Tasks**: phase-grouped playbook tasks. Each task can optionally be **assigned** to an analyst or admin (they are
   notified and follow the case; reassign or set it back to *Unassigned* any time). A task can link a workflow:
   **Run** starts it on the case, and a workflow's *Complete task* step records the outcome on the task

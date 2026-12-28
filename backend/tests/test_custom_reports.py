@@ -6,6 +6,7 @@ from sqlalchemy import delete
 
 from app.db.session import AsyncSessionLocal
 from app.models.case import Alert, CaseStatus
+from app.models.case_event import CaseEvent
 from app.models.custom_report import CustomReport
 from app.services import report_widgets
 from types import SimpleNamespace
@@ -50,6 +51,14 @@ def test_reports_end_to_end(monkeypatch):
         await ctx.case(tenant=ctx.T2, **closed, title="other org", severity="critical", root_cause="phishing")
         await ctx.add(Alert(tenant_id=ctx.T, source="edr", title="beacon", severity="high", payload={}, status="pending"),
                       Alert(tenant_id=ctx.T2, source="edr", title="foreign", severity="high", payload={}))
+        other = await ctx.case(tenant=ctx.T2, title="other org 2")
+        ev = dict(event_date=when - timedelta(hours=3), title="e")
+        await ctx.add(CaseEvent(case_id=a, tenant_id=ctx.T, category="initial_access", technique="T1566.002", **ev),
+                      CaseEvent(case_id=a, tenant_id=ctx.T, category="initial_access", **ev),
+                      CaseEvent(case_id=a, tenant_id=ctx.T, category="legitimate", **ev),
+                      CaseEvent(case_id=a, tenant_id=ctx.T, category="impact", title="old",
+                                event_date=when - timedelta(days=60)),
+                      CaseEvent(case_id=other, tenant_id=ctx.T2, category="execution", technique="T1059", **ev))
         try:
             cat = (await c.get(f"{URL}/widgets")).json()
             types = {w["type"] for w in cat["widgets"]}
@@ -67,6 +76,18 @@ def test_reports_end_to_end(monkeypatch):
             assert d["root_causes"]["rows"] == [["phishing", 2, "repeat"]]
             assert d["trend"]["series"][0]["values"][-1] == 2 and len(d["trend"]["labels"]) == 6
             assert {r_["label"]: r_["value"] for r_ in d["cases_by_severity"]["rows"]} == {"high": 1, "low": 1}
+
+            # ATT&CK: what the events of the period carry; another organization and another period are not counted
+            cols = {col["key"]: col for col in d["attack_matrix"]["columns"]}
+            assert len(cols) == 12 and cols["initial_access"]["cases"] == 1 and cols["initial_access"]["events"] == 2
+            assert [(t["id"], t["cases"]) for t in cols["initial_access"]["techniques"]] == [("T1566.002", 1)]
+            assert cols["execution"]["cases"] == 0 and cols["impact"]["cases"] == 0
+            assert "not detection coverage" in d["attack_matrix"]["note"]
+            assert d["attack_techniques"]["rows"] == [["T1566.002 Spearphishing Link", "Initial Access", 1, "1h 0m", "yes", 0]]
+            for metric in ("attack:initial_access", "attack:T1566.002", "attack:initial_access/T1566.002"):
+                r = await c.get(f"{URL}/cases", params={**_week(), "metric": metric})
+                assert r.status_code == 200 and [x["id"] for x in r.json()["cases"]] == [a], metric
+            assert (await c.get(f"{URL}/cases", params={**_week(), "metric": "attack:execution"})).json()["cases"] == []
 
             custom = [{"id": "c", "type": "custom_chart", "config": {"group_by": "source", "basis": "closed"}},
                       {"id": "t", "type": "custom_table", "config": {"columns": ["id", "title", "tenant_id"], "severity": "high"}},

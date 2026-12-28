@@ -34,6 +34,7 @@ class CaseEvent(Base):
     raw = Column(Text)       # verbatim log line / evidence excerpt
     source = Column(String)  # e.g. "EDR", "Sysmon 1", "analyst"
     category = Column(String, nullable=False, default="unspecified", server_default="unspecified")
+    technique = Column(String(12))  # ATT&CK technique id (T1566, T1566.002); the tactic is the category
     tags = Column(JSON, default=list)
     flagged = Column(Boolean, nullable=False, default=False, server_default="false")
     in_summary = Column(Boolean, nullable=False, default=True, server_default="true")  # goes into the report

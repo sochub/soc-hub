@@ -8,7 +8,10 @@ export type WidgetData =
     | { kind: 'bars'; style: 'bar' | 'pie'; rows: { label: string; value: number }[]; note?: string }
     | { kind: 'series'; labels: string[]; series: { name: string; values: (number | null)[] }[]; format: Format; better?: 'up' | 'down' | null; note?: string }
     | { kind: 'table'; columns: string[]; rows: (string | number | null)[][]; case_ids?: (number | null)[]; alert_ids?: (number | null)[]; metrics?: (string | null)[]; note?: string }
+    | { kind: 'matrix'; columns: MatrixColumn[]; briefs_matched: boolean; note?: string }
     | { kind: 'static' } | { kind: 'error'; message: string };
+export interface MatrixCell { id: string; name: string; cases: number; briefs: number; metric: string }
+export interface MatrixColumn extends MatrixCell { key: string; events: number; techniques: MatrixCell[] }
 
 export type Period = 'last_month' | 'this_month' | 'last_quarter' | 'this_quarter' | 'last_7_days' | 'last_30_days' | 'custom';
 export const PERIODS: [Period, string][] = [

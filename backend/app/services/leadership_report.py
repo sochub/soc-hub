@@ -122,15 +122,20 @@ async def report(db: AsyncSession, tenant_id: int, lo: datetime, hi: datetime) -
     return _with_previous(cur, prev)
 
 
-async def cases_behind(db: AsyncSession, tenant_id: int, lo: datetime, hi: datetime, metric: str) -> List[dict]:
-    """The cases behind one number of the report, newest first (at most MAX_DRILLDOWN)."""
-    ids = summarise(await _rows(db, tenant_id, lo, hi), lo, hi)["ids"].get(metric) or set()
+async def list_cases(db: AsyncSession, tenant_id: int, ids: Set[int]) -> List[dict]:
+    """Cases by id for a drill-down, newest first (at most MAX_DRILLDOWN)."""
     if not ids:
         return []
     rows = (await db.execute(select(Case.id, Case.title, Case.status, Case.severity, Case.resolved_at).where(
         Case.tenant_id == tenant_id, Case.id.in_(ids)).order_by(Case.id.desc()).limit(MAX_DRILLDOWN))).all()
     return [{"id": i, "title": t, "status": getattr(s, "value", s), "severity": getattr(v, "value", v),
              "resolved_at": r.isoformat() if r else None} for i, t, s, v, r in rows]
+
+
+async def cases_behind(db: AsyncSession, tenant_id: int, lo: datetime, hi: datetime, metric: str) -> List[dict]:
+    """The cases behind one number of the report, newest first (at most MAX_DRILLDOWN)."""
+    ids = summarise(await _rows(db, tenant_id, lo, hi), lo, hi)["ids"].get(metric) or set()
+    return await list_cases(db, tenant_id, ids)
 
 
 async def trend(db: AsyncSession, tenant_id: int, lo: datetime, hi: datetime, periods: int) -> List[dict]:

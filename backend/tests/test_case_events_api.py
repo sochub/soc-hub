@@ -71,6 +71,16 @@ async def _scenario(monkeypatch):
                 early = r.json()
                 r = await c.get(base)
                 assert [e["id"] for e in r.json()] == [early["id"], late["id"]], r.json()
+                # a2) an event can carry an ATT&CK technique; it can be changed and cleared, and a bad id is refused
+                assert early["technique"] is None
+                r = await c.put(f"{base}/{early['id']}", json={"technique": "t1566.002"})
+                assert r.status_code == 200 and r.json()["technique"] == "T1566.002", r.text
+                assert (await c.put(f"{base}/{early['id']}", json={"technique": "phishing"})).status_code == 422
+                assert (await c.put(f"{base}/{early['id']}", json={"technique": ""})).json()["technique"] is None
+                r = await c.get(f"{base}/techniques")
+                assert r.status_code == 200 and {"id": "T1566", "name": "Phishing", "tactic": "initial_access"} in r.json()
+                r = await c.get(f"{base}/techniques", params={"text": "password spray against the VPN"})
+                assert r.json()[0]["id"] == "T1110.003", r.text
                 # b) bad category and foreign artifact are rejected
                 r = await c.post(base, json={"event_date": "2026-10-01T09:00:00Z", "title": "x", "category": "nope"})
                 assert r.status_code == 422, r.text

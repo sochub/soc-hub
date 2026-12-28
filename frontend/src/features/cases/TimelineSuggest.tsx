@@ -8,7 +8,7 @@ import { formatDateTime } from '../../utils/datetime';
 
 interface Suggested {
     event_date: string; title: string; content: string | null; raw: string | null; source: string | null;
-    category: string; origin: 'ai' | 'alert' | 'log'; artifact_ids: number[];
+    category: string; technique: string | null; origin: 'ai' | 'alert' | 'log'; artifact_ids: number[];
 }
 type Row = Suggested & { keep: boolean };
 
@@ -39,7 +39,7 @@ export default function TimelineSuggest({ caseId, categories, timezone, onClose 
             for (const r of picked) {
                 await api.post(`/cases/${caseId}/events`, {
                     event_date: r.event_date, title: r.title, content: r.content, raw: r.raw, source: r.source,
-                    category: r.category, artifact_ids: r.artifact_ids, tags: ['auto'],
+                    category: r.category, technique: r.technique, artifact_ids: r.artifact_ids, tags: ['auto'],
                 });
             }
         },
@@ -102,6 +102,8 @@ export default function TimelineSuggest({ caseId, categories, timezone, onClose 
                                     {categories.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
                                 </select>
                                 <input value={r.title} onChange={(e) => set(i, { title: e.target.value })} className={cn(field, 'flex-1 min-w-40')} aria-label="Title" />
+                                <input value={r.technique ?? ''} onChange={(e) => set(i, { technique: e.target.value.trim().toUpperCase() || null })} placeholder="Technique"
+                                    pattern="T\d{4}(\.\d{3})?" title="ATT&CK technique id, such as T1566.002. Suggested from the text: check it." className={cn(field, 'w-28 shrink-0 num')} aria-label="ATT&CK technique" />
                             </li>
                         ))}
                     </ul>

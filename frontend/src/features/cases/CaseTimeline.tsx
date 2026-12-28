@@ -59,12 +59,13 @@ const SOURCES: [Source, string, string][] = [
     ['investigation', 'Story', 'Investigation events: what happened during the incident'],
     ['activity', 'Notes & changes', 'Notes, comments and what changed on the case'],
 ];
+type Technique = { id: string; name: string; tactic: string };
 type Row = { kind: 'inv'; at: number; e: CaseEvent } | { kind: 'act'; at: number; a: TimelineEvent };
 
 const CAT = Object.fromEntries(EVENT_CATEGORIES.map(([k, label, color]) => [k, { label, color }]));
 
 type Draft = {
-    event_date: string; title: string; content: string; raw: string; source: string; category: string;
+    event_date: string; title: string; content: string; raw: string; source: string; category: string; technique: string;
     tags: string; flagged: boolean; in_summary: boolean; artifact_ids: number[];
 };
 const toLocalInput = (iso?: string) => {
@@ -72,15 +73,15 @@ const toLocalInput = (iso?: string) => {
     const p = (n: number) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 };
-const blank = (): Draft => ({ event_date: toLocalInput(), title: '', content: '', raw: '', source: '', category: 'unspecified', tags: '', flagged: false, in_summary: true, artifact_ids: [] });
+const blank = (): Draft => ({ event_date: toLocalInput(), title: '', content: '', raw: '', source: '', category: 'unspecified', technique: '', tags: '', flagged: false, in_summary: true, artifact_ids: [] });
 const fromEvent = (e: CaseEvent): Draft => ({
     event_date: toLocalInput(e.event_date), title: e.title, content: e.content ?? '', raw: e.raw ?? '', source: e.source ?? '',
-    category: e.category, tags: e.tags.join(', '), flagged: e.flagged, in_summary: e.in_summary, artifact_ids: e.artifacts.map((a) => a.id),
+    category: e.category, technique: e.technique ?? '', tags: e.tags.join(', '), flagged: e.flagged, in_summary: e.in_summary, artifact_ids: e.artifacts.map((a) => a.id),
 });
 const toPayload = (d: Draft) => ({
     ...d, event_date: new Date(d.event_date).toISOString(),
     tags: d.tags.split(',').map((t) => t.trim()).filter(Boolean),
-    content: d.content || null, raw: d.raw || null, source: d.source || null,
+    content: d.content || null, raw: d.raw || null, source: d.source || null, technique: d.technique.trim().toUpperCase(),
 });
 
 // Query syntax: free words match everything; `key:value` tokens narrow (category, tag, source, artifact, flag).
@@ -90,19 +91,20 @@ function matches(e: CaseEvent, q: string): boolean {
         const v = rest.join(':');
         if (v) {
             if (k === 'category') return e.category.includes(v);
+            if (k === 'technique') return (e.technique ?? '').toLowerCase().startsWith(v);
             if (k === 'tag') return e.tags.some((t) => t.toLowerCase().includes(v));
             if (k === 'source') return (e.source ?? '').toLowerCase().includes(v);
             if (k === 'artifact' || k === 'asset' || k === 'ioc') return e.artifacts.some((a) => a.value.toLowerCase().includes(v));
             if (k === 'flag') return e.flagged === (v === 'true' || v === '1');
         }
-        const hay = [e.title, e.content, e.raw, e.source, e.category, ...e.tags, ...e.artifacts.map((a) => a.value)].join(' ').toLowerCase();
+        const hay = [e.title, e.content, e.raw, e.source, e.category, e.technique, ...e.tags, ...e.artifacts.map((a) => a.value)].join(' ').toLowerCase();
         return hay.includes(tok);
     });
 }
 
 function exportCsv(events: CaseEvent[], caseId: number) {
-    const head = ['event_date', 'title', 'category', 'source', 'tags', 'artifacts', 'flagged', 'in_summary', 'content', 'raw'];
-    const rows = events.map((e) => [e.event_date, e.title, e.category, e.source, e.tags.join('|'), e.artifacts.map((a) => a.value).join('|'), e.flagged, e.in_summary, e.content, e.raw]);
+    const head = ['event_date', 'title', 'category', 'technique', 'source', 'tags', 'artifacts', 'flagged', 'in_summary', 'content', 'raw'];
+    const rows = events.map((e) => [e.event_date, e.title, e.category, e.technique ?? '', e.source, e.tags.join('|'), e.artifacts.map((a) => a.value).join('|'), e.flagged, e.in_summary, e.content, e.raw]);
     const blob = new Blob([[head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n')], { type: 'text/csv' });
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `case-${caseId}-timeline.csv` });
     a.click();
@@ -140,6 +142,17 @@ export default function CaseTimeline({ caseId, activity = [] }: { caseId: number
     const { data: artifacts = [] } = useQuery({
         queryKey: ['artifacts', String(caseId)],
         queryFn: async () => (await api.get(`/artifacts/case/${caseId}`)).data as { id: number; value: string; artifact_type: string }[],
+    });
+
+    // The built-in ATT&CK reference: names for the ids on events, and the picker of the event form.
+    const { data: techniques = [] } = useQuery({
+        queryKey: ['attack-techniques'], staleTime: Infinity,
+        queryFn: async () => (await api.get(`/cases/${caseId}/events/techniques`)).data as Technique[],
+    });
+    const techniqueName = (id: string) => techniques.find((t) => t.id === id)?.name;
+    const suggestTechnique = useMutation({
+        mutationFn: async () => (await api.get(`/cases/${caseId}/events/techniques`, { params: { text: `${draft.title} ${draft.content}`.slice(0, 4000) } })).data as Technique[],
+        onSuccess: (found) => { if (found[0]) setDraft((d) => ({ ...d, technique: found[0].id })); },
     });
 
     const invalidate = () => { qc.invalidateQueries({ queryKey: key }); };
@@ -209,6 +222,20 @@ export default function CaseTimeline({ caseId, activity = [] }: { caseId: number
                     <p id="event-category-hint" className="mt-1 text-xs text-fg-3">{CAT_HINT[draft.category]}</p>
                 </div>
                 <input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} placeholder="Title" className={cn(field, 'sm:col-span-2')} aria-label="Title" />
+                <div className="sm:col-span-2">
+                    <div className="flex gap-2">
+                        <input value={draft.technique} onChange={(e) => { suggestTechnique.reset(); setDraft({ ...draft, technique: e.target.value }); }} list="attack-techniques"
+                            placeholder="ATT&CK technique, such as T1566.002 (optional)" pattern="\s*[Tt]\d{4}(\.\d{3})?\s*" className={cn(field, 'flex-1 min-w-0')} aria-label="ATT&CK technique" aria-describedby="event-technique-hint" />
+                        <Button type="button" size="sm" variant="secondary" className="shrink-0" onClick={() => suggestTechnique.mutate()} disabled={!draft.title.trim() || suggestTechnique.isPending}>
+                            <Sparkles size={12} aria-hidden /> Suggest
+                        </Button>
+                    </div>
+                    <datalist id="attack-techniques">{techniques.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</datalist>
+                    <p id="event-technique-hint" className="mt-1 text-xs text-fg-3" aria-live="polite">
+                        {suggestTechnique.isSuccess && !suggestTechnique.data[0] ? 'Nothing in the built-in reference matches the title and text. You can still type an id.'
+                            : techniqueName(draft.technique.trim().toUpperCase()) ?? 'The technique this event shows. Suggest reads the title and the text.'}
+                    </p>
+                </div>
                 <input value={draft.source} onChange={(e) => setDraft({ ...draft, source: e.target.value })} placeholder="Source (EDR, Sysmon, proxy log…)" className={field} aria-label="Source" />
                 <input value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} placeholder="Tags, comma separated" className={field} aria-label="Tags" />
                 <div className="sm:col-span-2"><MarkdownField value={draft.content} imageCaseId={caseId} replaceInValue={(f, t) => draft.content.includes(f) && (setDraft({ ...draft, content: draft.content.replace(f, () => t) }), true)}><textarea value={draft.content} onChange={(e) => setDraft({ ...draft, content: e.target.value })} placeholder="What happened (markdown)" rows={3} className={cn(field, 'h-auto py-2 resize-none')} aria-label="Content" /></MarkdownField></div>
@@ -246,7 +273,7 @@ export default function CaseTimeline({ caseId, activity = [] }: { caseId: number
         <div className="space-y-4 my-2">
             <div className="flex flex-wrap items-center gap-2">
                 <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter, e.g. category:lateral"
-                    title="Words match title and content. Also: category:… tag:… artifact:… flag:true"
+                    title="Words match title and content. Also: category:… technique:… tag:… artifact:… flag:true"
                     className={cn(fieldClass(false, 'sm'), 'flex-1 min-w-40')} aria-label="Filter events (category:, tag:, artifact:, flag:true)" />
                 <div role="group" aria-label="Show" className="flex rounded-md overflow-hidden border border-line-strong">
                     {SOURCES.map(([k, label, hint]) => (
@@ -348,6 +375,10 @@ export default function CaseTimeline({ caseId, activity = [] }: { caseId: number
                                         <div className="flex flex-wrap items-center gap-2">
                                             <span className="text-xs num text-fg-3">{formatDateTime(e.event_date, me?.timezone)}</span>
                                             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-fg-2"><span className="size-2 rounded-sm" style={{ background: c.color }} aria-hidden />{c.label}</span>
+                                            {e.technique && (
+                                                <a href={`https://attack.mitre.org/techniques/${e.technique.replace('.', '/')}/`} target="_blank" rel="noopener noreferrer"
+                                                    title={techniqueName(e.technique) ?? 'ATT&CK technique'} className="num text-xs text-accent hover:underline">{e.technique}</a>
+                                            )}
                                             {e.source && <Badge>{e.source}</Badge>}
                                             {e.flagged && <Flag size={12} className="text-severity-high" aria-label="Pinned to glance" />}
                                             {canEdit && (

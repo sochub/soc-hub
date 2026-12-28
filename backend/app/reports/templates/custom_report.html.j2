@@ -99,6 +99,15 @@ footer { margin-top: 6mm; font-size: 7.5pt; color: #71717a; }
       <table><thead><tr>{% for c in d.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
         <tbody>{% for row in d.rows %}<tr>{% for cell in row %}<td>{{ cell | cell }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
       {% else %}<p class="muted">Nothing in this period.</p>{% endif %}
+    {% elif kind == "matrix" %}
+      {%- set seen = d.columns | selectattr("cases") | list -%}
+      {%- set briefed = d.columns | selectattr("briefs") | list -%}
+      {% if seen or briefed %}
+      <table><thead><tr><th>Tactic</th><th>Cases</th><th>Techniques (cases)</th><th>Matched briefs</th></tr></thead>
+        <tbody>{% for c in d.columns %}{% if c.cases or c.briefs %}<tr><td>{{ c.id }} {{ c.name }}</td><td>{{ c.cases }}</td>
+          <td>{% for t in c.techniques %}{{ t.id }} {{ t.name }} ({{ t.cases }}){{ ", " if not loop.last }}{% else %}<span class="muted">none recorded</span>{% endfor %}</td>
+          <td>{{ c.briefs }}</td></tr>{% endif %}{% endfor %}</tbody></table>
+      {% else %}<p class="muted">Nothing in this period.</p>{% endif %}
     {% else %}<p class="muted">{{ d.get("message") or "No data." }}</p>{% endif %}
     {% if d.get("note") %}<div class="note">{{ d.note }}</div>{% endif %}
   </div>
