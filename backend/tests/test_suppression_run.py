@@ -5,19 +5,19 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 import httpx
-from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 
-from app.api import deps
 from app.core.security import get_password_hash
 from app.db.session import AsyncSessionLocal, engine
 from app.main import app
 from app.models.audit_log import AuditLog
 from app.models.case import Alert, Case
+from app.models.membership import TenantMembership
 from app.models.suppression_rule import SuppressionRule
 from app.models.tenant import Tenant
 from app.models.user import User
 from app.services import suppression_service
+from tests.session_fixtures import make_web_token
 
 API = "/api/v1/suppressions"
 
@@ -27,8 +27,8 @@ def c(field, op, value):
 
 
 class Env:
-    """Two tenants, an analyst in the first, and helpers to add alerts and rules."""
-    role = "analyst"
+    """Two tenants, an analyst (``cl`` is signed in as them) and a viewer in the first, and helpers to add alerts
+    and rules."""
 
     async def alert(self, title="Impossible travel", ip="10.1.2.3", tenant_id=None, **kw):
         async with AsyncSessionLocal() as db:
@@ -67,7 +67,7 @@ class Env:
         r = await self.cl.post(f"{API}/{rule_id}/run")
         assert r.status_code == 200, r.text
         p, r = p.json(), r.json()
-        assert r["dismissed"] == min(p["matched"], p["max_per_run"]), (p, r)
+        assert (r["dismissed"], r["more"]) == (p["matched"], p["more"]), (p, r)
         return p, r
 
 
@@ -79,29 +79,27 @@ def scenario(fn):
             e, h = Env(), secrets.token_hex(4)
             async with AsyncSessionLocal() as db:
                 t, t2 = Tenant(name="run", slug=f"run-{h}-a"), Tenant(name="run", slug=f"run-{h}-b")
-                user = User(email=f"run-{h}@example.test", hashed_password=get_password_hash(secrets.token_hex(8)),
-                            is_active=True)
-                db.add_all([t, t2, user])
+                users = {role: User(email=f"run-{h}-{role}@example.test", is_active=True,
+                                    hashed_password=get_password_hash(secrets.token_hex(8)))
+                         for role in ("analyst", "viewer")}
+                db.add_all([t, t2, *users.values()])
+                await db.flush()
+                db.add_all([TenantMembership(user_id=u.id, tenant_id=t.id, role=role) for role, u in users.items()])
                 await db.commit()
-                e.tid, e.other, e.uid = t.id, t2.id, user.id
-
-            def analyst():
-                if e.role == "viewer":
-                    raise HTTPException(status_code=403, detail="Insufficient permissions")
-                return user
-            app.dependency_overrides[deps.get_current_active_user] = lambda: user
-            app.dependency_overrides[deps.get_effective_tenant_id] = lambda: e.tid
-            app.dependency_overrides[deps.require_analyst_or_above] = analyst
+                e.tid, e.other, e.uid = t.id, t2.id, users["analyst"].id
+                uids = [u.id for u in users.values()]
             try:
-                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as e.cl:
+                e.auth = {role: {"Authorization": f"Bearer {await make_web_token(None, u, e.tid)}"}
+                          for role, u in users.items()}
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t",
+                                             headers=e.auth["analyst"]) as e.cl:
                     await fn(e, monkeypatch)
             finally:
-                app.dependency_overrides.clear()
                 tenants = [e.tid, e.other]
                 async with AsyncSessionLocal() as db:
                     for model in (AuditLog, Alert, SuppressionRule, Case):
                         await db.execute(delete(model).where(model.tenant_id.in_(tenants)))
-                    await db.execute(delete(User).where(User.id == e.uid))
+                    await db.execute(delete(User).where(User.id.in_(uids)))
                     await db.execute(delete(Tenant).where(Tenant.id.in_(tenants)))
                     await db.commit()
                 await engine.dispose()
@@ -199,7 +197,8 @@ async def test_run_is_capped_and_continues(e, monkeypatch):
     ids += [await e.alert() for _ in range(2)]
     rid = await e.rule(c("title", "contains", "travel"))
     p, r = await e.run(rid)
-    assert p["matched"] == 6 and r == {"dismissed": 3, "more": True}
+    assert (p["matched"], p["more"]) == (3, True) and r == {"dismissed": 3, "more": True}
+    assert len(p["sample"]) == 4  # the preview stopped after two of the three batches
     assert await e.pending() & set(ids) == set(ids[:3])  # the newest went first
     assert (await e.run(rid))[1] == {"dismissed": 3, "more": False}  # exactly the cap, and nothing left
     assert (await e.get(SuppressionRule, rid)).hit_count == 6
@@ -238,7 +237,8 @@ async def test_run_needs_an_active_own_rule_and_an_analyst(e, _):
         assert (await e.cl.get(f"{API}/{rid}/run-preview")).status_code == code
         assert (await e.cl.post(f"{API}/{rid}/run")).status_code == code
     rid = await e.rule(cond)
-    e.role = "viewer"
-    assert (await e.cl.get(f"{API}/{rid}/run-preview")).status_code == 403
-    assert (await e.cl.post(f"{API}/{rid}/run")).status_code == 403
+    viewer = e.auth["viewer"]
+    assert (await e.cl.get(f"{API}/", headers=viewer)).status_code == 200  # signed in, and may see the rules
+    assert (await e.cl.get(f"{API}/{rid}/run-preview", headers=viewer)).status_code == 403
+    assert (await e.cl.post(f"{API}/{rid}/run", headers=viewer)).status_code == 403
     assert await e.pending() == {a}

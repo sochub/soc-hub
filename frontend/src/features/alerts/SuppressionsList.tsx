@@ -15,7 +15,8 @@ type Rule = {
 };
 type Sample = { id: number; title: string; source: string; status: string };
 type Preview = { scanned: number; matched: number; sample: Sample[] };
-type RunPreview = { matched: number; skipped_reopened: number; max_per_run: number; sample: Sample[] };
+/** matched stops at the cap of one run; more: there are others beyond it, so the counts are lower bounds. */
+type RunPreview = { matched: number; more: boolean; skipped_reopened: number; sample: Sample[] };
 
 const EXPIRY: [string, number | null][] = [['7 days', 7], ['30 days', 30], ['90 days', 90], ['Never', null]];
 const field = fieldClass();
@@ -24,8 +25,9 @@ const apiError = (err: unknown, fallback: string) => {
     return typeof d === 'string' ? d : fallback;
 };
 const expired = (r: Rule) => !!r.expires_at && new Date(r.expires_at) < new Date();
-const pendingAlerts = (n: number) => `${n.toLocaleString()} pending ${n === 1 ? 'alert' : 'alerts'}`;
-const skippedNote = (n: number) => n > 0 && `${pendingAlerts(n)} left alone: matching, but reopened by a person.`;
+const count = (n: number, more = false) => `${n.toLocaleString()}${more ? '+' : ''}`;
+const pendingAlerts = (n: number, more = false) => `${count(n, more)} pending ${n === 1 && !more ? 'alert' : 'alerts'}`;
+const skippedNote = (n: number, more: boolean) => n > 0 && `${pendingAlerts(n, more)} left alone: matching, but reopened by a person.`;
 
 function SampleList({ sample }: { sample: Sample[] }) {
     return <>{sample.map((a) => <p key={a.id} className="font-mono text-fg-3 truncate">#{a.id} · {a.source} · {a.title}</p>)}</>;
@@ -155,18 +157,18 @@ export default function SuppressionsList() {
             if (!p.matched) return { dismissed: 0, more: false, skipped: p.skipped_reopened };
             const ok = await confirm({
                 title: 'Run this rule on pending alerts?',
-                confirmLabel: `Dismiss ${Math.min(p.matched, p.max_per_run).toLocaleString()}`,
+                confirmLabel: `Dismiss ${count(p.matched)}`,
                 body: (
                     <div className="space-y-2">
                         <p>
-                            “{r.name}” matches <strong>{pendingAlerts(p.matched)}</strong>.
-                            {p.matched > p.max_per_run && ` One run dismisses up to ${p.max_per_run.toLocaleString()}.`} Alerts in a case are not touched.
+                            “{r.name}” matches <strong>{pendingAlerts(p.matched, p.more)}</strong>.
+                            {p.more && ` One run dismisses up to ${count(p.matched)}.`} Alerts in a case are not touched.
                         </p>
                         <div className="text-xs rounded-md border border-line bg-raised p-2.5 space-y-1">
                             <SampleList sample={p.sample} />
-                            {p.matched > p.sample.length && <p className="text-muted">and {(p.matched - p.sample.length).toLocaleString()} more</p>}
+                            {p.matched > p.sample.length && <p className="text-muted">and {count(p.matched - p.sample.length, p.more)} more</p>}
                         </div>
-                        {p.skipped_reopened > 0 && <p className="text-xs text-fg-3">{skippedNote(p.skipped_reopened)}</p>}
+                        {p.skipped_reopened > 0 && <p className="text-xs text-fg-3">{skippedNote(p.skipped_reopened, p.more)}</p>}
                         <p className="text-xs text-fg-3">
                             To undo, reopen the alerts one by one. Workflows they already started keep running.
                             {r.hit_count === 0 && ' Afterwards the rule can only be disabled, not deleted.'}
@@ -231,7 +233,7 @@ export default function SuppressionsList() {
                             {run.data && run.variables?.id === r.id && (
                                 <p role="status" className="mt-1 text-xs text-fg-2 num">
                                     {run.data.dismissed ? `Dismissed ${pendingAlerts(run.data.dismissed)}.` : 'No pending alert to dismiss.'}
-                                    {run.data.more && ' More match: run the rule again to continue.'} {skippedNote(run.data.skipped)}
+                                    {run.data.more && ' More match: run the rule again to continue.'} {skippedNote(run.data.skipped, run.data.more)}
                                 </p>
                             )}
                         </article>

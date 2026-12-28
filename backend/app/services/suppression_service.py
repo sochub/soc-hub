@@ -139,7 +139,8 @@ def _require_active(rule: SuppressionRule) -> None:
 
 async def preview_run(db: AsyncSession, rule: SuppressionRule) -> dict:
     """What ``run_rule`` would do now: how many pending alerts it would dismiss, a sample (newest first), and how
-    many matching ones it leaves alone because a person reopened them."""
+    many matching ones it leaves alone because a person reopened them. Like the run it stops at MAX_PER_RUN; then
+    ``more`` is true and both counts are lower bounds."""
     _require_active(rule)
     matched, reopened, sample = 0, 0, []
     async for rows in _open_matches(db, rule.tenant_id, rule.conditions):
@@ -147,7 +148,9 @@ async def preview_run(db: AsyncSession, rule: SuppressionRule) -> dict:
         matched += len(hits)
         reopened += len(rows) - len(hits)
         sample += hits[:10 - len(sample)]
-    return {"matched": matched, "skipped_reopened": reopened, "max_per_run": MAX_PER_RUN,
+        if matched > MAX_PER_RUN:
+            break
+    return {"matched": min(matched, MAX_PER_RUN), "more": matched > MAX_PER_RUN, "skipped_reopened": reopened,
             "sample": [{"id": r.id, "title": r.title, "source": r.source, "status": r.status} for r in sample]}
 
 

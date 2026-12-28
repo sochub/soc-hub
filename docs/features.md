@@ -508,10 +508,11 @@ in CIDR. Regular expressions are not supported.
   stored as **dismissed**, links to the rule (`suppression_rule_id`, "Suppressed by rule #N"), and emits no
   `alert.ingested`, so it starts no workflows. Nothing is dropped.
 - The **play icon** next to a rule runs it over the alerts that are already **pending**, however old. It first
-  shows how many it would dismiss, with a sample; on confirmation they are dismissed and linked to the rule as at
-  ingest. Alerts in a case and alerts a person **reopened** are left alone. A run dismisses up to 10,000 alerts
-  and says when more are left. Only enabled, unexpired rules can run. There is no bulk undo (reopen alerts one by
-  one), and workflows the alerts already started keep running.
+  shows how many it would dismiss ("10,000+" beyond the limit of one run), with a sample; on confirmation they
+  are dismissed and linked to the rule as at ingest. Alerts in a case and alerts a person **reopened** are
+  left alone. A run dismisses up to 10,000 alerts and says when more are left. Only enabled, unexpired rules
+  can run. There is no bulk undo (reopen alerts one by one), and workflows the alerts already started keep
+  running.
 - Rules expire after 7, 30 or 90 days, or never. **Preview** shows how many of the last 500 alerts a rule
   would have matched, and warns when that is most of them.
 - **Suppress similar** on an alert opens a rule pre-filled with its source and title, and its payload fields
