@@ -1,8 +1,22 @@
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 from app.models.case_event import EVENT_CATEGORIES
+
+
+_TECHNIQUE = re.compile(r"T\d{4}(\.\d{3})?")
+
+
+def _technique(v: Optional[str]) -> Optional[str]:
+    """An ATT&CK technique id (T1566 or T1566.002), upper case; empty means none."""
+    v = (v or "").strip().upper()
+    if not v:
+        return None
+    if not _TECHNIQUE.fullmatch(v):
+        raise ValueError("technique must be an ATT&CK technique id such as T1566 or T1566.002")
+    return v
 
 
 def _category(v: str) -> str:
@@ -18,12 +32,14 @@ class CaseEventCreate(BaseModel):
     raw: Optional[str] = None
     source: Optional[str] = Field(default=None, max_length=200)
     category: str = "unspecified"
+    technique: Optional[str] = None
     tags: List[str] = []
     flagged: bool = False
     in_summary: bool = True
     artifact_ids: List[int] = []
 
     _cat = field_validator("category")(_category)
+    _tech = field_validator("technique")(_technique)
 
 
 class CaseEventUpdate(BaseModel):
@@ -33,6 +49,7 @@ class CaseEventUpdate(BaseModel):
     raw: Optional[str] = None
     source: Optional[str] = Field(default=None, max_length=200)
     category: Optional[str] = None
+    technique: Optional[str] = None  # "" clears it
     tags: Optional[List[str]] = None
     flagged: Optional[bool] = None
     in_summary: Optional[bool] = None
@@ -40,6 +57,7 @@ class CaseEventUpdate(BaseModel):
     base_updated_at: Optional[datetime] = None  # optimistic version check; omitted = no check
 
     _cat = field_validator("category")(lambda v: v if v is None else _category(v))
+    _tech = field_validator("technique")(_technique)
 
 
 class EventArtifactOut(BaseModel):
@@ -61,6 +79,7 @@ class CaseEventOut(BaseModel):
     raw: Optional[str] = None
     source: Optional[str] = None
     category: str
+    technique: Optional[str] = None
     tags: List[str] = []
     flagged: bool
     in_summary: bool
@@ -94,6 +113,7 @@ class SuggestedEvent(BaseModel):
     raw: Optional[str] = None
     source: Optional[str] = None
     category: str
+    technique: Optional[str] = None
     origin: Literal["ai", "alert", "log"]
     artifact_ids: List[int] = []
 
@@ -101,3 +121,9 @@ class SuggestedEvent(BaseModel):
 class EventSuggestResponse(BaseModel):
     events: List[SuggestedEvent]
     ai: Literal["used", "unavailable", "off"]
+
+
+class TechniqueOut(BaseModel):
+    id: str
+    name: str
+    tactic: str  # an event category

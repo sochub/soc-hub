@@ -140,13 +140,13 @@ def siem_alerts(now: datetime) -> list[dict]:
 def themed_case(i: int) -> tuple[str, str]:
     title, desc = CASES[i % len(CASES)]
     return (title if i < len(CASES) else f"{title} (again)"), desc
-STORY_EVENTS = [  # (hours after case creation, ATT&CK category, title)
-    (0, "initial_access", "Phishing link opened on the dock from a fake insurance email"),
-    (1, "execution", "PowerShell download cradle spawned by Office"),
-    (2, "persistence", "Scheduled task created for updater.exe"),
-    (3, "credential_access", "LSASS memory read by unsigned binary"),
-    (5, "command_and_control", "HTTPS beacon to update-portal.example every 60s"),
-    (7, "remediation", "Host isolated and credentials rotated"),
+STORY_EVENTS = [  # (hours after case creation, ATT&CK category, title, ATT&CK technique)
+    (0, "initial_access", "Phishing link opened on the dock from a fake insurance email", "T1566.002"),
+    (1, "execution", "PowerShell download cradle spawned by Office", "T1059.001"),
+    (2, "persistence", "Scheduled task created for updater.exe", "T1053"),
+    (3, "credential_access", "LSASS memory read by unsigned binary", "T1003"),
+    (5, "command_and_control", "HTTPS beacon to update-portal.example every 60s", "T1071"),
+    (7, "remediation", "Host isolated and credentials rotated", None),
 ]
 
 
@@ -281,9 +281,10 @@ async def story(c: httpx.AsyncClient, tid: int) -> list[int]:
             for t in tasks[:done]:
                 await c.put(f"{base}/tasks/{t['id']}", json={"status": "done"})
         start = case.created_at
-        for h, cat, title in STORY_EVENTS:
+        for h, cat, title, technique in STORY_EVENTS:
             await c.post(f"{base}/events", json={"event_date": (start + timedelta(hours=h)).isoformat(), "title": title,
-                                                 "category": cat, "source": "EDR", "flagged": cat == "initial_access"})
+                                                 "category": cat, "technique": technique, "source": "EDR",
+                                                 "flagged": cat == "initial_access"})
         for name, ip, status in (("SHRIMP-BOAT-01", "192.0.2.45", "compromised"), ("SRV-ORDERS-01", "198.51.100.23", "not_compromised")):
             await c.post(f"{base}/assets", json={"name": name, "ip": ip, "compromise_status": status})
         await c.post(f"{base}/timeline", json={"event_type": "comment", "content":
@@ -487,7 +488,8 @@ async def capture(c: httpx.AsyncClient, case_ids: list[int]) -> dict:
               "/portfolio/", "/stats/team-insights", "/stats/analyst-workload", "/reports/", "/reports/widgets",
               "/ai/profile", "/cases/checklists", "/copilot/tools", "/device-evidence/settings",
               "/alert-pretriage/settings", "/alerts/dashboard"]  # workload: default range (this week)
-    per_case = ["/cases/{id}", "/artifacts/case/{id}", "/cases/{id}/tasks", "/cases/{id}/events", "/cases/{id}/assets",
+    per_case = ["/cases/{id}", "/artifacts/case/{id}", "/cases/{id}/tasks", "/cases/{id}/events", "/cases/{id}/events/techniques",
+                "/cases/{id}/assets",
                 "/cases/{id}/attachments", "/cases/{id}/follow", "/cases/{id}/report", "/audit-logs/case/{id}",
                 "/cases/{id}/report/charts/lifecycle.svg", "/cases/{id}/report/charts/timeline.svg", "/cases/{id}/ticket",
                 "/device-evidence/cases/{id}"]

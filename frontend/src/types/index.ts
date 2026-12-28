@@ -117,6 +117,7 @@ export interface CaseEvent {
   raw: string | null;
   source: string | null;
   category: string;
+  technique: string | null;
   tags: string[];
   flagged: boolean;
   in_summary: boolean;

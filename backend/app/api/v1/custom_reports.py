@@ -15,13 +15,13 @@ from app.api.v1.stats import _leadership_period
 from app.audit.context import audit_read
 from app.models.custom_report import CustomReport
 from app.models.user import User
-from app.services import leadership_report, report_widgets
+from app.services import attack_rollup, leadership_report, report_widgets
 from app.utils.audit import create_audit_log
 
 router = APIRouter()
 PERIODS = ("last_month", "this_month", "last_quarter", "this_quarter", "last_7_days", "last_30_days", "custom")
 _METRIC = (r"^(closed|contained|recovered|proactive|false_positive|with_outcome|sla_met|sla_breached"
-           r"|avoidable:(yes|no|unknown|not_set)|(root_cause|source):.{1,80})$")
+           r"|avoidable:(yes|no|unknown|not_set)|(root_cause|source):.{1,80}|attack:[A-Za-z0-9_./]{1,60})$")
 
 
 class ReportIn(BaseModel):
@@ -122,6 +122,9 @@ async def cases_behind(metric: str = Query(..., max_length=100, pattern=_METRIC)
                        tenant_id: int = Depends(deps.get_effective_tenant_id)) -> Any:
     """The cases behind one number of a report."""
     _, _, lo, hi = _leadership_period(start, end)
+    if metric.startswith("attack:"):
+        ids = await attack_rollup.case_ids(db, tenant_id, lo, hi, metric)
+        return {"cases": await leadership_report.list_cases(db, tenant_id, ids)}
     return {"cases": await leadership_report.cases_behind(db, tenant_id, lo, hi, metric)}
 
 

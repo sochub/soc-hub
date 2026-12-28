@@ -207,7 +207,8 @@ async def build_report(db, case, *, full: bool, generated_by) -> dict:
         rows = [e for e in inv if e.category == key]
         if rows:
             attack.append({"tactic_id": tid_, "tactic": name, "count": len(rows),
-                           "first_at": aware(rows[0].event_date), "events": [e.title for e in rows][:10]})
+                           "first_at": aware(rows[0].event_date),
+                           "events": [f"{e.title} ({e.technique})" if e.technique else e.title for e in rows][:10]})
     phases = [{"phase": p, "done": sum(1 for t in tasks if t.phase == p and t.status == "done"),
                "total": sum(1 for t in tasks if t.phase == p)} for p in PHASES]
     scope = [{"name": a.name, "type": a.asset_type, "ip": a.ip, "domain": a.domain,

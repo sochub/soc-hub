@@ -80,7 +80,7 @@ ids return "Not found". List tools default to 25 rows (maximum 100) with `offset
 | `delete_activity_entry` | analyst | Delete an activity-log entry. Author or tenant admin only. |
 | `pin_activity_entry` | analyst | Pin or unpin an activity-log entry on the incident glance. |
 | `list_case_events` | viewer | The case's investigation timeline (dated events, oldest first). |
-| `add_case_event` / `update_case_event` / `delete_case_event` | analyst | Manage investigation-timeline events (category, tags, flagged, in_summary, linked case artifacts). |
+| `add_case_event` / `update_case_event` / `delete_case_event` | analyst | Manage investigation-timeline events (category, ATT&CK technique, tags, flagged, in_summary, linked case artifacts). |
 | `list_case_assets` | viewer | Hosts, accounts and other assets on the case with their compromise status. |
 | `add_case_asset` / `update_case_asset` / `delete_case_asset` | analyst | Manage case assets. |
 | `add_case_task` / `delete_case_task` | analyst | Add a response task (by phase, optionally with an `assignee_id`) or remove one. |
