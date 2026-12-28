@@ -136,11 +136,14 @@ How to read them:
 
 - **`sochub_queue_length` counts waiting tasks only**, not those a worker has already fetched. A short queue therefore
   doesn't mean idle workers, but a queue that keeps growing means they can't keep up: add worker replicas.
+- **An empty queue doesn't prove that scheduled work runs.** The `beat` process starts SLA checks, mailbox polling and
+  scheduled workflows. If it stops, they are no longer queued and no metric here shows it: monitor that `beat` is up.
 - **`sochub_tasks_unacked` is not "running right now".** It covers prefetched tasks (by default up to 4 per pool
   process), delayed ones (retries) and running ones that are acknowledged at the end, such as workflow steps. Other
   tasks leave it as soon as they start. After a worker crash its tasks stay in it until they are redelivered.
 - **`sochub_cases_sla_breached` follows the SLA sweep**, which runs every 5 minutes in a worker. A case stays counted
-  until it is resolved or closed, even if it was acknowledged late in the meantime.
+  until it is resolved or closed, even if it was acknowledged late in the meantime. The app compares each case with its
+  current target instead, so the numbers can differ after a severity or SLA target was changed.
 - **`queued` runs are loop iterations** (`for_each`) that haven't started. Any other run is `running` from the moment it
   is created, even while its first task still waits in the `automation` queue. `waiting` runs wait for an answer
   or for their loop, which can take days and is not a backlog.
