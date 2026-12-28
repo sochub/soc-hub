@@ -52,6 +52,7 @@ const CAT_HINT: Record<string, string> = {
 };
 // Strips markdown marks; underscores inside words stay, so "in_progress" doesn't become "inprogress".
 const plain = (s: string) => s.replace(/@\[([^\]]+)\]\(user:\d+\)/g, '@$1').replace(/[#*`>~[\]]|(?<!\w)_|_(?!\w)/g, '').trim();
+const ENTRY_HASH = /^#event-\d+$/;
 const ACTIVITY_DEFAULT_LIMIT = 200; // above this many activity entries the feed opens on the story only
 type Source = 'all' | 'investigation' | 'activity';
 const SOURCES: [Source, string, string][] = [
@@ -122,11 +123,18 @@ const field = fieldClass();
 /** The case's one feed: investigation events (the story, dated when they happened) interleaved with notes and system changes. */
 export default function CaseTimeline({ caseId, activity = [] }: { caseId: number; activity?: TimelineEvent[] }) {
     const qc = useQueryClient();
-    const { hash } = useLocation();
+    const { hash, key: navigation } = useLocation();
+    const visit = navigation + hash; // the key alone stays the same when only the address bar's hash is edited
     const [query, setQuery] = useState('');
     const [flaggedOnly, setFlaggedOnly] = useState(false);
     // A deep link to a note (#event-<id>) needs the notes shown.
     const [source, setSource] = useState<Source>(() => (activity.length > ACTIVITY_DEFAULT_LIMIT && !hash.startsWith('#event-') ? 'investigation' : 'all'));
+    // Following a link to an entry while the feed is open: drop the filters that could hide it.
+    const [seenVisit, setSeenVisit] = useState(visit);
+    if (seenVisit !== visit) {
+        setSeenVisit(visit);
+        if (ENTRY_HASH.test(hash)) { setSource('all'); setFlaggedOnly(false); setQuery(''); }
+    }
     const [noting, setNoting] = useState(false);
     const setMilestone = useSaveMilestones(caseId);
     const [editing, setEditing] = useState<number | 'new' | null>(null);
@@ -193,17 +201,17 @@ export default function CaseTimeline({ caseId, activity = [] }: { caseId: number
         return out;
     }, [shown, shownActivity, source, me?.timezone]);
 
-    // Deep link from a notification: #event-<id> -> scroll to and briefly highlight the note, once per hash.
-    const handledHash = useRef<string | null>(null);
+    // Deep link from a notification: #event-<id> -> scroll to and briefly highlight the note, once per visit.
+    const handledVisit = useRef<string | null>(null);
     useEffect(() => {
-        if (isLoading || !/^#event-\d+$/.test(hash) || handledHash.current === hash) return;
+        if (isLoading || !ENTRY_HASH.test(hash) || handledVisit.current === visit) return;
         const el = document.getElementById(hash.slice(1));
         if (!el) return;
-        handledHash.current = hash;
+        handledVisit.current = visit;
         el.scrollIntoView({ block: 'center' });
         el.classList.add('ring-2', 'ring-accent');
         setTimeout(() => el.classList.remove('ring-2', 'ring-accent'), 2000);
-    }, [isLoading, hash, days]);
+    }, [isLoading, hash, visit, days]);
 
     if (isLoading) return <Skeleton rows={4} />;
 
