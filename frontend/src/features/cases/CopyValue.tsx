@@ -1,16 +1,18 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { defang } from '../../lib/defang';
 
 /** Copies an artifact or asset value as it is, or defanged for a mail or a ticket. */
 export default function CopyValue({ value, type }: { value: string; type: string }) {
     const [result, setResult] = useState<{ label: string; ok: boolean } | null>(null);
+    const timer = useRef<number | undefined>(undefined);
     const safe = defang(value, type);
     const copy = async (label: string, text: string) => {
         let ok = true;
         try { await navigator.clipboard.writeText(text); } catch { ok = false; } // e.g. not served over https
         setResult({ label, ok });
-        window.setTimeout(() => setResult(null), 2000);
+        window.clearTimeout(timer.current); // a second copy gets its own two seconds
+        timer.current = window.setTimeout(() => setResult(null), 2000);
     };
     const button = (label: string, text: string) => {
         const copied = result?.ok && result.label === label;
