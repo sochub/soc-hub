@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete
 
 from app.db.session import AsyncSessionLocal
-from app.models.case import Alert
+from app.models.case import Alert, Case
 from app.models.membership import TenantMembership
 from tests.guest_fixtures import client, make_tenant, make_user, run
 from tests.session_fixtures import make_web_token
@@ -116,5 +116,54 @@ def test_alert_list_payload_conditions_time_range_and_fields():
         finally:
             async with AsyncSessionLocal() as db:
                 await db.execute(delete(Alert).where(Alert.id.in_(alert_ids or [-1])))
+                await db.commit()
+    run(body)
+
+
+def test_alert_list_of_one_case():
+    async def body(ids):
+        alert_ids, case_ids = [], []
+        try:
+            async with AsyncSessionLocal() as db:
+                t, other = await make_tenant(db, ids), await make_tenant(db, ids)
+                u = await make_user(db, ids)
+                db.add(TenantMembership(user_id=u.id, tenant_id=t.id, role="viewer"))  # reading is enough
+                cases = [Case(title=n, severity="medium", tenant_id=x.id) for n, x in (("mine", t), ("empty", t), ("foreign", other))]
+                db.add_all(cases)
+                await db.commit()
+                mine, empty, foreign = case_ids = [c.id for c in cases]
+                h = {"Authorization": f"Bearer {await make_web_token(db, u, t.id)}"}
+                now = datetime.now(UTC)
+                for i, (tenant, title, status, cid) in enumerate((
+                        (t, "old", "promoted", mine), (t, "new", "promoted", mine), (t, "loose", "pending", None),
+                        (other, "theirs", "promoted", foreign), (other, "stray", "promoted", mine))):
+                    a = Alert(tenant_id=tenant.id, source="s", external_id=f"c-{tenant.id}-{i}", title=title, severity="low",
+                              payload={}, status=status, case_id=cid, created_at=now + timedelta(minutes=i))
+                    db.add(a)
+                    await db.flush()
+                    alert_ids.append(a.id)
+                await db.commit()
+
+            async with client() as cl:
+                get = lambda params: cl.get("/api/v1/alerts/", headers=h, params=params)  # noqa: E731
+                # newest first; another organization's alert never shows, even one wrongly pointing at this case
+                r = await get({"case_id": mine})
+                assert [a["title"] for a in r.json()] == ["new", "old"] and r.headers["x-total-count"] == "2"
+                # the count covers every page
+                r = await get({"case_id": mine, "skip": 1, "limit": 1})
+                assert _titles(r) == ["old"] and r.headers["x-total-count"] == "2"
+                # combines with the other filters; no case, another organization's case and an unknown one are empty
+                assert _titles(await get({"case_id": mine, "status": "pending"})) == []
+                for cid in (empty, foreign, 2_000_000_000):
+                    r = await get({"case_id": cid})
+                    assert _titles(r) == [] and r.headers["x-total-count"] == "0"
+                # without it the list is unchanged; bad input is a 422, never a 500
+                assert _titles(await get({})) == ["loose", "new", "old"]
+                for bad in (0, -1, "x", 2**31):
+                    assert (await get({"case_id": bad})).status_code == 422, bad
+        finally:
+            async with AsyncSessionLocal() as db:
+                await db.execute(delete(Alert).where(Alert.id.in_(alert_ids or [-1])))
+                await db.execute(delete(Case).where(Case.id.in_(case_ids or [-1])))
                 await db.commit()
     run(body)

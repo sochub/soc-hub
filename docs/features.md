@@ -97,7 +97,7 @@ one `- question` per line; the keywords decide which cases a list applies to).
 Create and work security cases with severity/status, tags, a description, attached **artifacts**, **assets** and
 **IOCs**, and an **audit trail**. A case has these tabs:
 
-- **Activity**: the incident glance on top, then one chronological feed of everything: investigation events (what
+- **Activity**: the incident glance on top, then the case's alerts and one chronological feed of everything: investigation events (what
   happened, dated when it happened, with an ATT&CK category), notes and comments (@mentions, guest sharing, edit),
   ticket comments and status, containment, and system changes. **Add note** (stamped now) and **Add event** (dated
   when it happened; the category picker explains each category). An event can also carry an **ATT&CK technique**
@@ -105,6 +105,12 @@ Create and work security cases with severity/status, tags, a description, attach
   read from the event's title and text. Filter by **All / Story / Notes & changes**, by text (`category:`,
   `technique:`, `tag:`, `artifact:`…) or **Pinned**; export to CSV; **Suggest** drafts events from alerts and notes,
   each with a technique when the text shows one.
+  Above the feed, **Alerts** lists the alerts promoted into the case, newest first: severity, title, source and time.
+  It starts with the latest five; **Show all** opens the rest. Open an alert for its key values and the raw payload. When
+  the product that raised it sends a link, **Open in CrowdStrike** (or Defender, Sentinel, Wazuh, GitHub, Cloudflare,
+  Google Admin, Proofpoint…) opens the original in a new tab. The link is only taken from the field that product
+  documents for it and, for cloud products, only when it points at the product's own site; any other URL in a payload
+  stays plain text, since it may be the attacker's.
 - **Tasks**: phase-grouped playbook tasks. Each task can optionally be **assigned** to an analyst or admin (they are
   notified and follow the case; reassign or set it back to *Unassigned* any time). A task can link a workflow:
   **Run** starts it on the case, and a workflow's *Complete task* step records the outcome on the task
@@ -133,6 +139,7 @@ IOCs stay in the organization, the case's alerts go back to the Alerts queue as 
 `case_deleted` record with the counts.
 
 ![Case Activity: Add note, Add event and the story filters](images/case-timeline.png)
+![Alerts of a case, each with a way into the product that raised it](images/case-alerts.png)
 ![Case tasks: workflow results and Run](images/case-tasks.png)
 ![Artifacts, containment and assets](images/case-artifacts-assets.png)
 
