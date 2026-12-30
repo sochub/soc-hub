@@ -29,6 +29,7 @@ export default function SettingsHub() {
                 { label: 'Escalation', to: '/settings/escalation', show: isAdmin },
                 { label: 'Briefs', to: '/settings/briefs', show: isAdmin },
                 { label: 'Copilot', to: '/settings/copilot', show: isAdmin },
+                { label: 'Ignored indicators', to: '/settings/ignored-indicators', show: isAdmin },
                 { label: 'Audit log', to: '/settings/audit', show: isAdmin },
             ],
         },

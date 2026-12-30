@@ -44,7 +44,8 @@ export default function PretriageSection() {
             <p className="mt-1 max-w-[75ch] text-sm text-fg-2">
                 Rates every incoming alert before a person looks at it, first from your own alert history and with the AI model only when
                 that does not settle it. The <Link to="/alerts" className="text-accent hover:underline">Alerts</Link> list can then be
-                sorted by priority.
+                sorted by priority. Addresses it should not count, such as a CDN, go under{' '}
+                <Link to="/settings/ignored-indicators" className="text-accent hover:underline">Ignored indicators</Link>.
             </p>
             <div className="mt-5 grid gap-x-12 gap-y-6 lg:grid-cols-2">
                 <fieldset>

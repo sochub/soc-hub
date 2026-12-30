@@ -50,6 +50,7 @@ const ProfilePage = lazy(() => import('./features/profile/ProfilePage'));
 const Integrations = lazy(() => import('./features/integrations/Integrations'));
 const UserManagement = lazy(() => import('./features/admin/UserManagement'));
 const TenantManagement = lazy(() => import('./features/superadmin/TenantManagement'));
+const IgnoredIndicators = lazy(() => import('./features/settings/IgnoredIndicators'));
 const TenantDetail = lazy(() => import('./features/superadmin/TenantDetail'));
 const ApiDocs = lazy(() => import('./features/docs/ApiDocs'));
 
@@ -137,6 +138,7 @@ function App() {
                     <Route path="escalation" element={<EscalationPolicy />} />
                     <Route path="briefs" element={<BriefsSettings />} />
                     <Route path="copilot" element={<CopilotSettings />} />
+                    <Route path="ignored-indicators" element={<IgnoredIndicators />} />
                   </Route>
                   <Route element={<RequireRole roles={['super_admin']} />}>
                     <Route path="tenants" element={<TenantManagement />} />

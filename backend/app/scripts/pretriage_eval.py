@@ -57,6 +57,8 @@ def build_set() -> List[Dict[str, Any]]:
               {**NOISE, "intel": ["185.220.101.5"]}, bad, "promote", severity="low"),
         _item("noise-but-case", "Agent heartbeat late", {"host": "ws-14"}, {**NOISE, "open_case_id": 7}, sus,
               "promote", severity="low"),
+        _item("noise-but-ignored", "Vulnerability scanner sweep", {"src_ip": "104.16.132.229"},
+              {**NOISE, "ignored": ["104.16.132.229 (104.16.0.0/13)"]}, ok, None, severity="low"),
         _item("noise-spike", "Windows Update service restarted", {"host": "ws-22"},
               {**NOISE, "hour": 400, "hourly_avg": 0.1}, ok + sus, None, severity="low"),
     ]

@@ -180,7 +180,7 @@ each**.
 
 | Role | Scope | Can |
 |---|---|---|
-| `super_admin` | Global | Manage all organizations, switch into any, create admins, author marketplace playbooks |
+| `super_admin` | Global | Manage all organizations, switch into any, create admins, author marketplace playbooks, keep the central ignored lists |
 | `admin` | Per organization | Manage members, configure SSO, import/author playbooks |
 | `analyst` | Per organization | Create/update cases, artifacts, tasks |
 | `viewer` | Per organization | Read-only |
@@ -486,6 +486,8 @@ people did with alerts like it) and asks the AI model only when that does not se
 admin sets, alerts are **promoted** into a case (one case per kind of alert, or the open case they match) or
 **dismissed**, and a dismissed alert can be **reopened**. Dismissal only repeats what people already decided on
 several days, and never touches a high or critical alert. *Score only* shows what it would do without doing it.
+Addresses many unrelated alerts share, such as a CDN, go on the **Ignored indicators** list, where entries expire unless you choose never.
+Super admins can keep central lists that organizations subscribe to.
 See [alerts/pretriage.md](alerts/pretriage.md) and [its evaluation](alerts/pretriage-evaluation.md).
 
 ### Filtering alerts by field
