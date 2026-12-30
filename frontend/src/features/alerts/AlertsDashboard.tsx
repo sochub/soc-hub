@@ -176,7 +176,7 @@ export default function AlertsDashboard() {
                     sub={c.promoted_by_pretriage ? `${c.promoted_by_pretriage.toLocaleString()} by pre-triage` : 'into a case'} />
                 <Tile label="Dismissed by people" value={c.dismissed_by_people.toLocaleString()} to={list({ status: 'dismissed' })}
                     sub={c.dismissed_by_pretriage ? `${c.dismissed_by_pretriage.toLocaleString()} more by pre-triage` : 'by hand'} />
-                <Tile label="Suppressed by rules" value={c.suppressed.toLocaleString()} to="/alerts/suppressions" sub="dismissed at ingest" />
+                <Tile label="Suppressed by rules" value={c.suppressed.toLocaleString()} to="/alerts/suppressions" sub="dismissed as known noise" />
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">

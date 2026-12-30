@@ -6,8 +6,9 @@ SUPPRESSION_OPS = ("equals", "not_equals", "contains", "starts_with", "ends_with
 
 
 class SuppressionRule(Base):
-    """Alerts matching every condition are stored but auto-dismissed at ingest. A rule that has suppressed
-    something cannot be deleted or have its conditions changed, only disabled (its hits stay explainable)."""
+    """Alerts matching every condition are stored but auto-dismissed at ingest, or when a person runs the rule over
+    the pending ones. A rule that has suppressed something cannot be deleted or have its conditions changed, only
+    disabled (its hits stay explainable)."""
     __tablename__ = "suppression_rules"
 
     id = Column(Integer, primary_key=True, index=True)

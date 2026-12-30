@@ -1,4 +1,5 @@
-"""Alert suppression rules: matched at ingest; a used rule can only be disabled, not deleted or re-scoped."""
+"""Alert suppression rules: matched at ingest, or run over the pending alerts by a person. A used rule can only be
+disabled, not deleted or re-scoped."""
 from typing import Any, List
 
 from fastapi import APIRouter, Depends
@@ -63,6 +64,29 @@ async def update_rule(
     await db.commit()
     await db.refresh(rule)
     return rule
+
+
+@router.get("/{rule_id}/run-preview")
+async def preview_rule_run(
+    rule_id: int,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: User = Depends(deps.require_analyst_or_above),
+    tenant_id: int = Depends(deps.get_effective_tenant_id),
+) -> Any:
+    """What running the rule now would dismiss: count, sample, and matching alerts skipped as reopened."""
+    return await suppression_service.preview_run(db, await suppression_service.get_rule(db, tenant_id, rule_id))
+
+
+@router.post("/{rule_id}/run")
+async def run_rule(
+    rule_id: int,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: User = Depends(deps.require_analyst_or_above),
+    tenant_id: int = Depends(deps.get_effective_tenant_id),
+) -> Any:
+    """Dismiss the pending alerts this rule matches. Alerts in a case and reopened ones are left alone."""
+    rule = await suppression_service.get_rule(db, tenant_id, rule_id)
+    return await suppression_service.run_rule(db, rule, user_id=current_user.id)
 
 
 @router.delete("/{rule_id}", status_code=204)

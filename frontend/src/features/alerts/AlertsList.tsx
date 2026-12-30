@@ -535,7 +535,7 @@ export default function AlertsList() {
                                         </span>
                                         <span className="block sm:inline">{a.title}</span>
                                         {a.suppression_rule_id && (
-                                            <Link to="/alerts/suppressions" title="Dismissed at ingest by a suppression rule"
+                                            <Link to="/alerts/suppressions" title="Dismissed by a suppression rule"
                                                 className="ml-1.5 text-xs font-normal text-muted hover:text-fg-2">rule #{a.suppression_rule_id}</Link>
                                         )}
                                         {a.pretriage?.action && <span className="ml-1.5 text-xs font-normal text-muted">{a.pretriage.action} by pre-triage</span>}

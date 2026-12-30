@@ -259,7 +259,8 @@ relay needs them) in `backend/.env`, and `FRONTEND_URL` set to the address peopl
 **Alerts → Suppressions** (analysts and admins). Before saving a rule, press **Preview**: it shows how many of the last
 500 alerts it would have caught and warns when that's most of them. Give every rule an expiry unless the noise is
 permanent. A rule that has suppressed alerts can only be disabled, not edited or deleted, so its history stays
-explainable; create a new rule instead. Rules drafted by AI clients over MCP arrive disabled.
+explainable; create a new rule instead. A new rule only acts on new alerts: press the play icon next to it to also
+dismiss the matching alerts that are already pending. Rules drafted by AI clients over MCP arrive disabled.
 
 ## Quick health check
 

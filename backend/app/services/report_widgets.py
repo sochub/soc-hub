@@ -401,7 +401,7 @@ _add("top_detections", "Noisiest detections", "Alerts", "The kinds of alert rece
                   lambda r: [r["title"], r["source"], r["count"], r["pending"]]), width="full")
 _add("top_devices", "Noisiest devices", "Alerts", "The devices with the most alerts.",
      _alert_table("top_devices", ["Device", "Alerts", "High or critical"], lambda r: [r["device"], r["count"], r["high"]]))
-_add("suppression_rules", "Suppression rules that matched", "Alerts", "Rules that dismissed alerts at ingest.",
+_add("suppression_rules", "Suppression rules that matched", "Alerts", "Rules that dismissed alerts.",
      _alert_table("suppression_rules", ["Rule", "Alerts"], lambda r: [r["name"], r["count"]]))
 _add("trend", "Trend", "Custom", "One figure over the last periods of the same length.", _trend, width="full", options=[
     _opt("metric", "Figure", choices=[[k, v[0]] for k, v in TREND_METRICS.items()], default="closed"),
