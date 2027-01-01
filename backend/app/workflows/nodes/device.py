@@ -72,9 +72,10 @@ def _trigger(run) -> str:
 
 
 def _same_host(candidate: Any, wanted: str) -> bool:
-    """The same device name: equal, or one is the other's short name. "ws-120" is not "ws-12"."""
+    """The same device name: equal, or one is the other's short name. "ws-120" is not "ws-12", and two full names
+    (or two addresses) that only share the part before the first dot are different hosts."""
     a, b = str(candidate or "").lower().rstrip("."), wanted.lower().rstrip(".")
-    return bool(a) and (a == b or a.split(".")[0] == b.split(".")[0])
+    return bool(a) and (a == b or a == b.split(".")[0] or b == a.split(".")[0])
 
 
 @executor("device_guard")

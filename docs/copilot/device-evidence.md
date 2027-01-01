@@ -19,9 +19,9 @@ workflow with a **Save device evidence** step is a device evidence workflow.
 1. **Guard**: the asset's name is checked against the never-query list before any request.
 2. **Identify**: the device is looked up by host name (by address for an IP asset). The *Device guard* step keeps
    the devices that are really that host: a short name matches its fully qualified name, a different host that
-   starts with the same letters does not. None is "not found"; more than one is "ambiguous" and nothing is
-   queried. The never-query list is checked again on the device the lookup returned, so a protected host cannot be
-   reached through its address or another name.
+   starts with the same letters, or has the same short name in another domain, does not. None is "not found"; more
+   than one is "ambiguous" and nothing is queried. The never-query list is checked again on the device the lookup
+   returned, so a protected host cannot be reached through its address or another name.
 3. **Read**, in a window from 24 hours before the case was detected (or opened):
    - **Fleet**: failing policies, software with known vulnerabilities, and the organization's osquery queries for
      that operating system, each as a live query on that one host (only when it is online).
