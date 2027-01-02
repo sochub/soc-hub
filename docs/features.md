@@ -100,7 +100,8 @@ Create and work security cases with severity/status, tags, a description, attach
 - **Activity**: the incident glance on top, then the case's alerts and one chronological feed of everything: investigation events (what
   happened, dated when it happened, with an ATT&CK category), notes and comments (@mentions, guest sharing, edit),
   ticket comments and status, containment, and system changes. **Add note** (stamped now) and **Add event** (dated
-  when it happened; the category picker explains each category). An event can also carry an **ATT&CK technique**
+  when it happened; the category picker explains each category). In a note, **Ctrl+Enter** (**⌘+Enter** on a Mac)
+  adds or saves it. An event can also carry an **ATT&CK technique**
   (such as `T1566.002`): pick one from the built-in reference, type any valid id, or press **Suggest** to have it
   read from the event's title and text. Filter by **All / Story / Notes & changes**, by text (`category:`,
   `technique:`, `tag:`, `artifact:`…) or **Pinned**; export to CSV; **Suggest** drafts events from alerts and notes,

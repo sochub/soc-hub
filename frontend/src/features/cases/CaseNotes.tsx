@@ -23,7 +23,7 @@ const apiError = (err: unknown, fallback: string) => {
 };
 
 /** Note type + text; @mentions only in comments (other types are not notifications). */
-function NoteFields({ caseId, value, onChange }: { caseId: number; value: { event_type: string; content: string }; onChange: (v: { event_type: string; content: string }) => void }) {
+function NoteFields({ caseId, value, onChange, onSubmit }: { caseId: number; value: { event_type: string; content: string }; onChange: (v: { event_type: string; content: string }) => void; onSubmit: () => void }) {
     return (
         <>
             <select value={value.event_type} aria-label="Note type"
@@ -31,7 +31,7 @@ function NoteFields({ caseId, value, onChange }: { caseId: number; value: { even
                 className={field}>
                 {NOTE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
-            <MarkdownField value={value.content} imageCaseId={caseId}
+            <MarkdownField value={value.content} imageCaseId={caseId} onSubmit={onSubmit}
                 replaceInValue={(f, t) => value.content.includes(f) && (onChange({ ...value, content: value.content.replace(f, () => t) }), true)}>
                 {value.event_type === 'comment' ? (
                     <MentionTextarea value={value.content} onChange={(content) => onChange({ ...value, content })}
@@ -52,17 +52,18 @@ export function NoteComposer({ caseId, onClose }: { caseId: number; onClose: () 
         mutationFn: async () => api.post(`/cases/${caseId}/timeline`, draft),
         onSuccess: () => { qc.invalidateQueries({ queryKey: ['case', String(caseId)] }); onClose(); },
     });
+    const canAdd = !!draft.content.trim() && !add.isPending;
     return (
         <div className="p-4 rounded-md border border-line bg-panel space-y-3">
             <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-fg">New note <span className="font-normal text-fg-3">· stamped now</span></h3>
                 <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onClose} aria-label="Close"><X size={16} /></Button>
             </div>
-            <NoteFields caseId={caseId} value={draft} onChange={setDraft} />
+            <NoteFields caseId={caseId} value={draft} onChange={setDraft} onSubmit={() => { if (canAdd) add.mutate(); }} />
             {add.isError && <p role="alert" className="text-xs text-severity-critical">{apiError(add.error, 'Could not add the note.')}</p>}
             <div className="flex justify-end gap-2">
                 <Button variant="secondary" onClick={onClose}>Cancel</Button>
-                <Button onClick={() => add.mutate()} disabled={!draft.content.trim() || add.isPending}>
+                <Button onClick={() => add.mutate()} disabled={!canAdd} title="Add note (⌘/Ctrl+Enter)">
                     {add.isPending ? 'Adding…' : 'Add note'}
                 </Button>
             </div>
@@ -87,6 +88,7 @@ export function NoteEntry({ caseId, note, me }: { caseId: number; note: Timeline
     const remove = useMutation({ mutationFn: async () => api.delete(base), onSuccess: refresh });
     const share = useMutation({ mutationFn: async () => api.put(`${base}/share`, { shared: !note.shared_with_guests }), onSuccess: refresh });
     const pin = useMutation({ mutationFn: async () => api.patch(`${base}/pin`, { pinned: !note.pinned }), onSuccess: refresh });
+    const canSave = !!editing?.content.trim() && !save.isPending;
     const error = [save, remove, share, pin].find((m) => m.isError)?.error;
 
     return (
@@ -130,10 +132,10 @@ export function NoteEntry({ caseId, note, me }: { caseId: number; note: Timeline
             </div>
             {editing ? (
                 <div className="mt-2 space-y-2">
-                    <NoteFields caseId={caseId} value={editing} onChange={setEditing} />
+                    <NoteFields caseId={caseId} value={editing} onChange={setEditing} onSubmit={() => { if (canSave) save.mutate(); }} />
                     <div className="flex justify-end gap-2">
                         <Button size="sm" variant="secondary" onClick={() => setEditing(null)}>Cancel</Button>
-                        <Button size="sm" onClick={() => save.mutate()} disabled={!editing.content.trim() || save.isPending}>
+                        <Button size="sm" onClick={() => save.mutate()} disabled={!canSave} title="Save (⌘/Ctrl+Enter)">
                             <Check size={12} aria-hidden /> Save
                         </Button>
                     </div>
