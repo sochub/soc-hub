@@ -1,5 +1,5 @@
-"""Wazuh 5 findings pull through the real workflow engine, against pages shaped like the documents a Wazuh 5.0
-indexer returns from wazuh-findings-v5-*. Also: a root pasted without its line breaks is still read."""
+"""Wazuh 5 templates (findings pull, device evidence) through the real workflow engine, against answers shaped like
+the documents a Wazuh 5.0 indexer returns. Also: a root pasted without its line breaks is still read."""
 import asyncio
 import secrets
 import ssl
@@ -12,8 +12,11 @@ from sqlalchemy import delete, select
 import app.tasks.workflows as tw
 from app.core.security import get_password_hash
 from app.db.session import AsyncSessionLocal, engine
+from app.device_evidence import service
 from app.models.audit_log import AuditLog
-from app.models.case import Alert
+from app.models.case import Alert, Case
+from app.models.case_asset import CaseAsset
+from app.models.device_evidence import DeviceEvidence
 from app.models.tenant import Tenant
 from app.models.tenant_secret import TenantSecret
 from app.models.user import User
@@ -217,3 +220,173 @@ def test_a_root_pasted_on_one_line_is_still_read():
     t0 = time.monotonic()
     assert wfhttp._pem_lines(hostile) == hostile
     assert time.monotonic() - t0 < 1
+
+
+# ── device evidence ──
+
+def _agent(aid, name, cluster="wazuh", **doc):
+    """An inventory document: every one carries its agent and cluster, none the agent's address."""
+    return {"wazuh": {"agent": {"id": aid, "name": name, "version": "v5.0.0", "groups": ["default"],
+                                "host": {"architecture": "x86_64", "hostname": name,
+                                         "os": {"name": "Ubuntu", "platform": "ubuntu", "type": "linux", "version": "22.04.5 LTS (Jammy Jellyfish)"}}},
+                      "cluster": {"name": cluster}}, **doc}
+
+
+def _field(doc, path):
+    for part in path.split("."):
+        doc = doc.get(part) if isinstance(doc, dict) else None
+    return doc
+
+
+def _matches(q, doc):
+    """The few query types the template uses, as the indexer answers them: a field it does not have matches nothing."""
+    (kind, spec), = q.items()
+    if kind == "bool":
+        return all(_matches(f, doc) for f in spec.get("filter", [])) and \
+            (not spec.get("should") or any(_matches(f, doc) for f in spec["should"]))
+    (path, want), = spec.items()
+    fold = isinstance(want, dict) and want.get("case_insensitive")
+    want, have = (want["value"] if isinstance(want, dict) else want), _field(doc, path)
+    if have is None:
+        return False
+    have, want = (str(have).lower(), str(want).lower()) if fold else (str(have), str(want))
+    return have == want if kind == "term" else have.startswith(want)
+
+
+class Inventory:
+    def __init__(self, **indices):
+        self.indices, self.calls, self.status = indices, [], {}   # status: index -> HTTP status to answer instead
+
+    async def send(self, url, method, headers, body, pinned_ip, secret=False, timeout=15, verify=True):
+        index = urlsplit(url).path.removeprefix("/wazuh-states-").removesuffix("/_search").replace("inventory-", "")
+        self.calls.append((index, method, body))
+        if index in self.status or index not in self.indices:
+            return {"status": self.status.get(index, 404), "headers": {}, "body": {"error": "indexer says no"}}
+        found = [d for d in self.indices[index] if _matches(body["query"], d)]
+        return {"status": 200, "headers": {}, "body": {"hits": {"total": {"value": len(found)}, "hits": [
+            {"_id": str(i), "_source": d} for i, d in enumerate(found[:body["size"]])]}}}
+
+
+async def _evidence(monkeypatch, idx, pulls, never_query=()):
+    """One pull per (asset name, asset type): its run's status and the evidence row it stored."""
+    q = _queue(monkeypatch)
+    monkeypatch.setattr(wfhttp, "_send", idx.send)
+    monkeypatch.setattr(wfhttp, "assert_url_allowed", lambda url, allowlist: None)
+    monkeypatch.setattr(wfhttp, "trust_ca", lambda pem: "CTX")
+    tpl.reset_cache()
+    h, got = secrets.token_hex(3), []
+    async with AsyncSessionLocal() as db:
+        t = Tenant(name="wf-wazuh5-ev", slug=f"wf-wazuh5-ev-{h}", device_sources={"never_query": list(never_query)})
+        u = User(email=f"wf-wazuh5-ev-{h}@example.test", hashed_password=get_password_hash(secrets.token_hex(8)), is_active=True)
+        db.add_all([t, u])
+        await db.flush()
+        tid, uid = t.id, u.id
+        case = Case(title="Brute force on ws-12", tenant_id=tid, tags=[])
+        db.add(case)
+        await db.flush()
+        cid = case.id
+        try:
+            db.add(TenantSecret(tenant_id=tid, name="WAZUH_INDEXER_PASSWORD", value_enc=encrypt("pw-wazuh"), allowed_hosts=[HOST]))
+            db.add(TenantSecret(tenant_id=tid, name="WAZUH_ROOT_CA", value_enc=encrypt(ROOT), allowed_hosts=[HOST]))
+            out = tpl.apply_params(tpl.get_template("device-evidence-wazuh5"), PARAMS)
+            db.add(Workflow(tenant_id=tid, name=out["name"], enabled=True, trigger_type=out["trigger_type"],
+                            trigger_filter=out["trigger_filter"], graph=out["graph"], version=1, created_by=uid))
+            await db.commit()
+            for name, kind in pulls:
+                asset = CaseAsset(case_id=cid, tenant_id=tid, name=name, asset_type=kind)
+                db.add(asset)
+                await db.flush()
+                runs = await service.start(db, case=await db.get(Case, cid), asset=asset, user_id=uid)
+                await db.commit()
+                assert len(runs) == 1
+                service.queue(runs)
+                await _drain(q)
+                run = await db.get(WorkflowRun, runs[0].id, populate_existing=True)
+                ev = next(r for r in await service.latest(db, tid, cid) if r.asset_id == asset.id)
+                got.append((run.status, SimpleNamespace(**service.out(ev))))
+            return got
+        finally:
+            await db.rollback()
+            await db.execute(delete(DeviceEvidence).where(DeviceEvidence.tenant_id == tid))
+            await db.execute(delete(Workflow).where(Workflow.tenant_id == tid))  # runs and steps cascade
+            await db.execute(delete(CaseAsset).where(CaseAsset.tenant_id == tid))
+            await db.execute(delete(TenantSecret).where(TenantSecret.tenant_id == tid))
+            await db.execute(delete(AuditLog).where(AuditLog.tenant_id == tid))
+            await db.execute(delete(Case).where(Case.tenant_id == tid))
+            await db.execute(delete(User).where(User.id == uid))
+            await db.execute(delete(Tenant).where(Tenant.id == tid))
+            await db.commit()
+            await engine.dispose()
+
+
+def _inventory():
+    ws12, other = ("001", "ws-12"), ("001", "srv-db-01", "branch")   # both clusters have an agent 001
+    return Inventory(
+        # 60 agents that start with the same letters come first: a lookup by "ws-12*" would never reach ws-12
+        system=[_agent(f"{100 + i}", f"ws-12{i:02d}") for i in range(60)] + [_agent(*ws12), _agent(*other)],
+        networks=[_agent(*ws12, network={"ip": "10.0.0.12"}), _agent(*ws12, network={"ip": "10.0.0.12"}),  # a bond: one address twice
+                  _agent(*ws12, network={"ip": "172.17.0.1"}), _agent(*other, network={"ip": "172.17.0.1"}),
+                  _agent(*other, network={"ip": "10.9.0.5"})],
+        vulnerabilities=[_agent(*ws12, vulnerability={"id": f"CVE-2026-{i:04d}", "severity": "High", "score": {"base": 8.1}},
+                                package={"name": "openssl", "version": "3.0.2"}) for i in range(60)]
+        + [_agent(*other, vulnerability={"id": "CVE-OTHER-HOST"})],
+        ports=[_agent(*ws12, source={"ip": "0.0.0.0", "port": 22}, process={"name": "sshd", "pid": 35})],
+        processes=[_agent(*ws12, process={"pid": 35, "name": "sshd", "parent": {"pid": 1}}), _agent(*other, process={"pid": 9, "name": "postgres"})],
+        users=[_agent(*ws12, user={"name": "ana.diaz", "roles": ["sudo"], "last_login": "2026-12-19T08:00:00.000Z"}, login={"status": True})])
+
+
+def test_evidence_template_is_valid_and_read_only():
+    tpl.reset_cache()
+    out = tpl.apply_params(tpl.get_template("device-evidence-wazuh5"), PARAMS)
+    assert validate_graph(out["graph"], out["trigger_type"]) == []
+    http = [n["config"] for n in out["graph"]["nodes"] if n["type"] == "http_request"]
+    assert len(http) == 5 and all(c["url"].startswith(f"https://{HOST}:9200/") and c["url"].endswith("/_search") for c in http)
+    assert all(s["hosts"] == [HOST] for s in out["secrets"])
+    assert {n["config"]["tool"] for n in out["graph"]["nodes"] if "tool" in n["config"]} == {"Wazuh 5"}  # a 4.x pull does not hide it
+
+
+def test_evidence_is_read_for_that_agent_in_its_cluster(monkeypatch):
+    idx = _inventory()
+    idx.status["ports"] = 403
+    (status, ev), (_, by_ip) = asyncio.run(_evidence(monkeypatch, idx, [("WS-12.corp.example", "host"), ("10.0.0.12", "ip")]))
+    assert status == "succeeded" and (ev.tool, ev.status) == ("Wazuh 5", "ok")
+    assert (ev.device["id"], ev.device["hostname"], ev.device["os"], ev.device["os_version"], ev.device["ip"]) == (
+        "001", "ws-12", "linux", "Ubuntu 22.04.5 LTS (Jammy Jellyfish)", None)
+    by = {s["title"]: s for s in ev.sections}
+    vuln = by["Open vulnerabilities"]
+    assert len(vuln["rows"]) == 50 and vuln["truncated"] and vuln["rows"][0]["name"] == "openssl"
+    assert "CVE-OTHER-HOST" not in str(ev.sections) and [r["name"] for r in by["Running processes"]["rows"]] == ["sshd"]
+    assert by["Network ports"]["rows"] == [] and "HTTP 403" in by["Network ports"]["note"]   # one failed read loses nothing else
+    user = by["Local users"]["rows"][0]
+    assert (user["name"], user["roles"], user["last_login"]) == ("ana.diaz", "sudo", "2026-12-19T08:00:00.000Z")
+    assert "pw-wazuh" not in str(ev) and "indexer says no" not in str(ev)
+    # an IP asset: the same agent, found by the address of one of its interfaces
+    assert by_ip.status == "ok" and (by_ip.device["hostname"], by_ip.device["ip"]) == ("ws-12", "10.0.0.12")
+    assert [c[0] for c in idx.calls] == ["system", "vulnerabilities", "ports", "processes", "users",
+                                         "networks", "vulnerabilities", "ports", "processes", "users"]
+    assert {c[1] for c in idx.calls} == {"POST"}
+
+
+def test_evidence_is_not_read_for_an_unclear_or_refused_host(monkeypatch):
+    idx = _inventory()
+    idx.indices["system"] += [_agent("007", "ws-99"), _agent("007", "WS-99.branch.example", "branch")]
+    pulls = [("ws-404", "host"), ("10.1.1.1", "ip"), ("ws-99", "host"), ("172.17.0.1", "ip"), ("srv-db-01", "host"), ("10.9.0.5", "ip")]
+    got = asyncio.run(_evidence(monkeypatch, idx, pulls, never_query=["srv-db-*"]))
+    gone, no_ip, twins, docker, refused, refused_ip = [ev for _, ev in got]
+    assert gone.status == "not_found" and gone.detail == "no agent named ws-404 in Wazuh 5"
+    assert no_ip.status == "not_found" and no_ip.detail == "no agent with the address 10.1.1.1 in Wazuh 5"
+    # the same agent id in two clusters is two agents
+    assert twins.status == "ambiguous" and [(r["id"], r["wazuh_cluster_name"]) for r in twins.sections[0]["rows"]] == [("007", "wazuh"), ("007", "branch")]
+    # so is an address that two clusters use; one of them is on the never-query list, so the pull is refused
+    assert docker.status == refused.status == refused_ip.status == "skipped"
+    assert [got[i][0] for i in (3, 4, 5)] == ["failed"] * 3
+    assert {c[0] for c in idx.calls} == {"system", "networks"}   # nothing was read about any of them
+
+
+def test_a_failed_lookup_is_an_error_not_a_missing_host(monkeypatch):
+    idx = _inventory()
+    del idx.indices["system"]   # a 4.x indexer: its index has another name
+    idx.status["networks"] = 403
+    (_, missing), (_, denied) = asyncio.run(_evidence(monkeypatch, idx, [("ws-12", "host"), ("10.0.0.12", "ip")]))
+    assert missing.status == denied.status == "error"
+    assert "HTTP 404" in missing.detail and "HTTP 403" in denied.detail

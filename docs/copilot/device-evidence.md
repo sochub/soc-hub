@@ -4,9 +4,9 @@ When a case names a host, the product can ask the organization's endpoint tools 
 the answer on the case. The pulls are **workflows**: they are installed, edited, enabled and watched in Workflows
 like every other automation, and use the same secrets, address guard, retries and run history.
 
-Five templates ship with the product (Workflows → Templates): **Fleet** (osquery), **CrowdStrike Falcon**,
-**Microsoft Defender for Endpoint**, **SentinelOne** and **Wazuh**. An organization can also write its own: any enabled manual
-workflow with a **Save device evidence** step is a device evidence workflow.
+Six templates ship with the product (Workflows → Templates): **Fleet** (osquery), **CrowdStrike Falcon**,
+**Microsoft Defender for Endpoint**, **SentinelOne**, **Wazuh** (4.x) and **Wazuh 5**. An organization can also write
+its own: any enabled manual workflow with a **Save device evidence** step is a device evidence workflow.
 
 > **Not verified against live tenants.** The templates follow each vendor's published API and are tested by
 > running them through the workflow engine against responses written from that documentation
@@ -59,7 +59,7 @@ Runs are ordinary workflow runs: they are in the workflow's run history with eve
    | CrowdStrike Falcon | `FALCON_CLIENT_ID`, `FALCON_CLIENT_SECRET` | API client scopes Hosts: Read and Alerts: Read |
    | Microsoft Defender for Endpoint | `DEFENDER_CLIENT_ID`, `DEFENDER_CLIENT_SECRET` | Application permissions Machine.Read.All, Alert.Read.All, User.Read.All, Software.Read.All, Vulnerability.Read.All |
    | SentinelOne | `S1_API_TOKEN` | A service user with the Viewer role |
-   | Wazuh | `WAZUH_INDEXER_PASSWORD`, `WAZUH_ROOT_CA` | An indexer user with `read` on `wazuh-states-inventory-*` and `wazuh-states-vulnerabilities-*` ([guide](../workflows/integrations/wazuh.md)) |
+   | Wazuh, Wazuh 5 | `WAZUH_INDEXER_PASSWORD`, `WAZUH_ROOT_CA` | An indexer user with `read` on `wazuh-states-inventory-*` and `wazuh-states-vulnerabilities*` ([guide](../workflows/integrations/wazuh.md)) |
 
    A credential shared with a containment workflow also holds write access. Use a separate read-only credential
    (under another secret name, edited into the workflow) when evidence gathering must be unable to change anything.
