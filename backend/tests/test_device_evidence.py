@@ -59,6 +59,9 @@ def test_query_sets_are_per_os_and_read_only():
 def test_evidence_is_cut_to_size_and_names_match_exactly():
     assert dev._same_host("WS-12.corp.example", "ws-12") and dev._same_host("ws-12", "WS-12.corp.example")
     assert not dev._same_host("ws-120.corp.example", "ws-12") and not dev._same_host(None, "ws-12")
+    # two full names, or two addresses, that only share the part before the first dot are different hosts
+    assert not dev._same_host("srv-01.paris.example", "srv-01.berlin.example") and not dev._same_host("10.9.9.9", "10.0.0.5")
+    assert dev._same_host("SRV-01.berlin.example.", "srv-01.berlin.example") and dev._same_host("10.0.0.5", "10.0.0.5")
     s = dev._section({"title": "T", "rows": [{"threatInfo": {"threatName": "x" * 999}, "indicators": [{"description": "a"}, {"description": "b"}]}] * 80,
                       "keys": ["threatInfo.threatName", "indicators.description"]})
     assert len(s["rows"]) == dev.ROWS and s["truncated"] and len(s["rows"][0]["threatName"]) == dev.CELL
@@ -190,7 +193,7 @@ async def _scenario(monkeypatch):
                 db.add(Workflow(tenant_id=tid, name=by_key[key]["name"], enabled=True, trigger_type="manual",
                                 graph=out["graph"], version=1, created_by=uid))
             assets = {n: CaseAsset(case_id=cid, tenant_id=tid, name=n, asset_type=kind) for n, kind in
-                      (("WS-12", "host"), ("dc-01", "host"), ("10.9.9.9", "ip"), ("ws-99", "host"))}
+                      (("WS-12", "host"), ("dc-01", "host"), ("10.9.9.9", "ip"), ("ws-99", "host"), ("srv-01.berlin.example", "host"))}
             db.add_all(assets.values())
             await db.commit()
             aid = {n: a.id for n, a in assets.items()}
@@ -277,6 +280,16 @@ async def _scenario(monkeypatch):
             assert ev["Fleet"].status == "not_found" and ev["SentinelOne"].status == "not_found"
             assert ev["CrowdStrike Falcon"].status == "ambiguous" and len(ev["CrowdStrike Falcon"].sections[0]["rows"]) == 2
             assert "2 devices match" in ev["CrowdStrike Falcon"].detail
+
+            # ── the same short name in another domain is another host: nothing is read from it ──
+            machines = [{"id": "m3", "computerDnsName": "srv-01.paris.example", "osPlatform": "Linux"}]
+            tools.routes[(PARAMS["DEFENDER_API_HOST"], "GET /api/machines")] = lambda q_, b: (200, {"value": machines})
+            _, ev = await pull("srv-01.berlin.example")
+            assert ev["Microsoft Defender"].status == "not_found"
+            machines.append({"id": "m4", "computerDnsName": "srv-01.berlin.example", "osPlatform": "Linux"})
+            _, ev = await pull("srv-01.berlin.example")  # ... and does not make the right one ambiguous
+            assert ev["Microsoft Defender"].status == "ok" and ev["Microsoft Defender"].device["id"] == "m4"
+            assert not [p for p in tools.paths(PARAMS["DEFENDER_API_HOST"]) if "/m3" in p]
 
             # ── AI triage starts pulls only for hosts without recent evidence ──
             assert await service.pull_for_case(db, await db.get(Case, cid), wait=0) == 0
