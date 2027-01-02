@@ -1,6 +1,7 @@
-"""Alert pre-triage settings (admins) and what it did lately. The work itself is app.services.pretriage."""
+"""Alert pre-triage settings (admins), what it did lately, and the indicators it ignores. The work itself is
+app.services.pretriage."""
 from datetime import datetime, timezone
-from typing import Any, Literal, Optional
+from typing import Any, List, Literal, Optional
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -10,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api import deps
 from app.models.tenant import Tenant
 from app.models.user import User
-from app.services import pretriage
+from app.schemas.ignored_indicator import IgnoredIndicatorCreate, IgnoredIndicatorOut, IgnoredIndicatorUpdate
+from app.services import ignored_indicators, pretriage
 from app.utils.audit import create_audit_log
 
 router = APIRouter()
@@ -59,3 +61,44 @@ async def update_settings(body: SettingsIn, db: AsyncSession = Depends(deps.get_
                                     if old[k] != cfg[k]})
     await db.commit()
     return await _out(db, tenant_id, cfg)
+
+
+@router.get("/ignored-indicators", response_model=List[IgnoredIndicatorOut])
+async def list_ignored_indicators(db: AsyncSession = Depends(deps.get_db),
+                                  current_user: User = Depends(deps.get_current_active_user),
+                                  tenant_id: int = Depends(deps.get_effective_tenant_id)) -> Any:
+    """Shared addresses and domains pre-triage does not count, the next to expire first. Expired entries are listed
+    but have no effect."""
+    return await ignored_indicators.list_entries(db, tenant_id=tenant_id)
+
+
+@router.post("/ignored-indicators", response_model=IgnoredIndicatorOut, status_code=201)
+async def create_ignored_indicator(body: IgnoredIndicatorCreate, db: AsyncSession = Depends(deps.get_db),
+                                   current_user: User = Depends(deps.require_admin),
+                                   tenant_id: int = Depends(deps.get_effective_tenant_id)) -> Any:
+    row = await ignored_indicators.create_entry(db, tenant_id=tenant_id, user_id=current_user.id, **body.model_dump())
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+@router.put("/ignored-indicators/{entry_id}", response_model=IgnoredIndicatorOut)
+async def update_ignored_indicator(entry_id: int, body: IgnoredIndicatorUpdate, db: AsyncSession = Depends(deps.get_db),
+                                   current_user: User = Depends(deps.require_admin),
+                                   tenant_id: int = Depends(deps.get_effective_tenant_id)) -> Any:
+    """Change the note, or renew the entry for `days` from now."""
+    row = await ignored_indicators.get_entry(db, entry_id, tenant_id=tenant_id)
+    await ignored_indicators.update_entry(db, row=row, user_id=current_user.id,
+                                          data=body.model_dump(exclude_unset=True))
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+@router.delete("/ignored-indicators/{entry_id}", status_code=204)
+async def delete_ignored_indicator(entry_id: int, db: AsyncSession = Depends(deps.get_db),
+                                   current_user: User = Depends(deps.require_admin),
+                                   tenant_id: int = Depends(deps.get_effective_tenant_id)) -> None:
+    row = await ignored_indicators.get_entry(db, entry_id, tenant_id=tenant_id)
+    await ignored_indicators.delete_entry(db, row=row, user_id=current_user.id)
+    await db.commit()

@@ -16,7 +16,7 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy import and_, distinct, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +29,7 @@ from app.models.case_artifact import CaseArtifact
 from app.models.case_asset import CaseAsset
 from app.models.enrichment_result import EnrichmentResult
 from app.models.ioc import IOC
+from app.services import ignored_indicators, ignored_lists
 from app.utils.audit import create_audit_log
 from app.utils.copilot_heuristics import detect_indicators
 
@@ -179,6 +180,8 @@ def decide(severity: str, signals: dict, model: Optional[dict] = None) -> Dict[s
     if s.get("open_case_id"):
         p += 15
         reasons.append(f"Shares an indicator or host with open case #{s['open_case_id']}")
+    if s.get("ignored"):
+        reasons.append("Not counted, on the ignored indicators list: " + ", ".join(s["ignored"][:3]))
     if promoted:
         p += 15
         reasons.append(f"People promoted {promoted} alert{'s' if promoted != 1 else ''} like this in {HISTORY_DAYS} days")
@@ -221,13 +224,14 @@ def decide(severity: str, signals: dict, model: Optional[dict] = None) -> Dict[s
 
 def action_for(result: dict, severity: str, signals: dict, cfg: dict) -> Optional[str]:
     """"promote", "dismiss" or None. The dismiss guardrails are fixed here, not settings: it only ever repeats a
-    decision people already made several times, and never on a high alert, an intel hit or an open case."""
+    decision people already made several times, and never on a high alert, an intel hit or an open case. A match
+    that was not counted because the indicator is on the ignored list still blocks it: ignored is not benign."""
     verdict, confidence = result.get("verdict"), result.get("confidence") or 0
     if verdict in ("malicious", "suspicious") and cfg.get("promote_at") is not None and confidence >= cfg["promote_at"]:
         return "promote"
     if (verdict == "benign" and cfg.get("dismiss_at") is not None and confidence >= cfg["dismiss_at"]
             and severity not in ("critical", "high") and not signals.get("intel")
-            and not signals.get("open_case_id") and benign_history(signals)):
+            and not signals.get("open_case_id") and not signals.get("ignored") and benign_history(signals)):
         return "dismiss"
     return None
 
@@ -282,17 +286,28 @@ async def _known_entities(db: AsyncSession, tenant_id: int, fp: str, before_id: 
     return known
 
 
-async def _intel(db: AsyncSession, tenant_id: int, values: Set[str]) -> Set[str]:
-    """Which of these values the organization already rates as bad: an active IOC, or an enrichment verdict.
+async def _intel(db: AsyncSession, tenant_id: int, values: Set[str]) -> Tuple[Set[str], Set[str]]:
+    """Which of these values the organization already rates as bad: its active IOCs, and those enrichment calls malicious.
     Read-only: pre-triage starts no lookups (ponytail: enrich alert indicators here if the hit rate is too low)."""
     if not values:
-        return set()
+        return set(), set()
     iocs = (await db.execute(select(IOC.value).where(
         IOC.tenant_id == tenant_id, IOC.status == "active", IOC.value.in_(values)))).scalars().all()
     enriched = (await db.execute(select(EnrichmentResult.indicator_value).where(
         EnrichmentResult.tenant_id == tenant_id, EnrichmentResult.verdict == "malicious",
         EnrichmentResult.indicator_value.in_(values)))).scalars().all()
-    return set(iocs) | set(enriched)
+    return set(iocs), set(enriched)
+
+
+async def _ignored(db: AsyncSession, tenant_id: int, found: List[Dict[str, str]], own_iocs: Set[str],
+                   now: datetime) -> Dict[str, str]:
+    """{value: the entry that covers it}, from the organization's ignored indicators and the lists it subscribes to.
+    A subscribed list never overrules an active IOC of the organization: somebody else keeps the list, and its people
+    called this value bad. Only the organization's own entries do."""
+    own = ignored_indicators.covering(found, await ignored_indicators.active_patterns(db, tenant_id, now))
+    lists = await ignored_lists.shared_patterns(db, tenant_id, now)
+    shared = {v: f"{p}, list {lists[p]}" for v, p in ignored_indicators.covering(found, lists).items() if v not in own_iocs}
+    return {**shared, **own}
 
 
 async def _open_cases(db: AsyncSession, tenant_id: int, values: Set[str], hosts: Set[str]) -> Dict[str, int]:
@@ -384,29 +399,36 @@ async def sweep_tenant(db: AsyncSession, tenant_id: int, cfg: dict, *, ai=None, 
     items = [{"id": a.id, "fp": a.fingerprint, "severity": a.severity, "title": a.title, "source": a.source,
               "payload": a.payload, "created_at": _aware(a.created_at), "ents": entities(a.payload),
               "values": case_match_values(a.payload),
-              "indicators": {i["value"] for i in detect_indicators(json.dumps(a.payload or {}, default=str), limit=20)}}
-             for a in batch]
+              "found": detect_indicators(json.dumps(a.payload or {}, default=str), limit=20)} for a in batch]
+    for i in items:
+        i["indicators"] = {f["value"] for f in i["found"]}
     fps = sorted({i["fp"] for i in items})
     history = await _history(db, tenant_id, fps, now)
     first_id = {fp: min(i["id"] for i in items if i["fp"] == fp) for fp in fps}
     known = {fp: await _known_entities(db, tenant_id, fp, first_id[fp]) for fp in fps if history[fp]["seen"]}
-    bad = await _intel(db, tenant_id, set().union(*(i["indicators"] for i in items)))
+    own_iocs, enriched = await _intel(db, tenant_id, set().union(*(i["indicators"] for i in items)))
+    bad = own_iocs | enriched
     cases = await _open_cases(db, tenant_id, set().union(*(i["values"] for i in items)),
                               set().union(*(i["ents"]["host"] for i in items)))
+    ignored = await _ignored(db, tenant_id, [f for i in items for f in i["found"]], own_iocs, now)
     verdicts: Dict[tuple, Optional[dict]] = {}
     model_ok, busy = ai is not None, False
     after_commit: List[Any] = []
 
     for it in items:
         named = it["ents"]["host"] | it["ents"]["user"]
-        matches = [cases[v] for v in it["values"] if v in cases] + \
+        hits = (it["indicators"] & bad) | (it["values"] & cases.keys())  # what counts, unless it is on the ignored list
+        matches = [cases[v] for v in it["values"] if v in cases and v not in ignored] + \
                   [cases[f"host:{h}"] for h in it["ents"]["host"] if f"host:{h}" in cases]
         signals = {**history[it["fp"]],
                    "new_entity": bool(history[it["fp"]]["seen"] and named and not (named & known.get(it["fp"], set()))),
-                   "intel": sorted(it["indicators"] & bad),
-                   "open_case_id": max(matches) if matches else None}
+                   "intel": sorted((it["indicators"] & bad) - ignored.keys()),
+                   "open_case_id": max(matches) if matches else None,
+                   "ignored": [f"{v} ({ignored[v]})" for v in sorted(hits & ignored.keys())]}
         result = decide(it["severity"], signals)
         bucket = f"{int(signals['new_entity'])}{int(bool(signals['intel']))}{int(bool(signals['open_case_id']))}"
+        if signals["ignored"]:
+            bucket += "i"  # the model reads the reasons, so these alerts do not share a verdict with the others
         model, model_status = None, "not needed"
         if result["needs_model"]:
             key = (it["fp"], bucket)

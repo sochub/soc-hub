@@ -30,6 +30,7 @@ from app.models.case_task import CaseTask
 from app.models.containment import ContainmentAction
 from app.models.copilot_session import CopilotMessage, CopilotSession
 from app.models.device_evidence import DeviceEvidence
+from app.models.ignored_indicator import IgnoredIndicator
 from app.models.membership import TenantMembership
 from app.models.notification import Notification
 from app.models.playbook import PlaybookTemplate
@@ -195,6 +196,8 @@ async def setup() -> tuple[int, str]:
         for a in siem_alerts(now):
             db.add(Alert(tenant_id=tid, source=a["source"], external_id=a["external_id"], title=a["title"], severity=a["severity"],
                          status="pending", payload=a["payload"], created_at=now - timedelta(minutes=a["minutes"])))
+        for pattern, note, days in (("203.0.113.0/24", "Shared CDN addresses", 62), ("*.cdn.example", "Static files of our website", -4)):
+            db.add(IgnoredIndicator(tenant_id=tid, pattern=pattern, note=note, expires_at=now + timedelta(days=days)))
         await db.commit()
         # Alert pre-triage in "score only": the queue shows priorities, verdicts and reasons, nothing is acted on.
         from app.services import pretriage
@@ -487,7 +490,8 @@ async def capture(c: httpx.AsyncClient, case_ids: list[int]) -> dict:
               "/suppressions/", "/secrets/", "/ticketing/connection", "/ticketing/status", "/containment/policy", "/containment/actions",
               "/portfolio/", "/stats/team-insights", "/stats/analyst-workload", "/reports/", "/reports/widgets",
               "/ai/profile", "/cases/checklists", "/copilot/tools", "/device-evidence/settings",
-              "/alert-pretriage/settings", "/alerts/dashboard"]  # workload: default range (this week)
+              "/alert-pretriage/settings", "/alert-pretriage/ignored-indicators", "/ignored-lists/",
+              "/alerts/dashboard"]  # workload: default range (this week)
     per_case = ["/cases/{id}", "/artifacts/case/{id}", "/cases/{id}/tasks", "/cases/{id}/events", "/cases/{id}/events/techniques",
                 "/cases/{id}/assets",
                 "/cases/{id}/attachments", "/cases/{id}/follow", "/cases/{id}/report", "/audit-logs/case/{id}",
