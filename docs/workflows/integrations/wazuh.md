@@ -112,19 +112,22 @@ What to know:
 (reach, host name, root certificate, same two secrets), with this role: `read` on `wazuh-states-inventory-*` and
 `wazuh-states-vulnerabilities*`. What differs from the 4.x template:
 
+- The agent is looked up by name in `wazuh-states-inventory-system` and `-hardware`: Wazuh 5 holds the first one back
+  until its vulnerability feed is loaded, which takes a while on a new install.
 - The agent is under `wazuh.agent` in every document. Inventory documents do not carry its address, so an IP asset
   is looked up in `wazuh-states-inventory-networks`: the agent that has the address on an interface.
 - Everything is read for the agent id **and** `wazuh.cluster.name`. Clusters that share an indexer write to the same
   indices, and each has its own agent 001. An agent name or address found in two clusters is "ambiguous".
 - Local users come most recent sign-in first, with their last sign-in and whether they are in sudoers (`roles`).
-- A vulnerability with severity `-` and score `-1` is one Wazuh has no score for yet.
+- A vulnerability with severity `-` and score `-1` is one Wazuh has no score for yet. When none is reported, the section
+  says that this is also the answer while the vulnerability scan is off or has not run.
 - The evidence is stored under the tool name **Wazuh 5**. While you move from 4.x to 5 both templates can be enabled,
   and the asset shows both answers.
 
 ## Verified
 
-The Wazuh 5 device evidence was run against OpenSearch 3 with the index mappings of Wazuh 5.0.0 and documents
-written from its documentation.
+The Wazuh 5 device evidence was run against Wazuh 5.0.0 (the official indexer, manager and agent images) with two
+Amazon Linux agents; its vulnerabilities section against OpenSearch 3 with the index mappings of Wazuh 5.0.0.
 
 The 4.x templates were run against Wazuh 4.14.11 (single-node Docker install) with one Amazon Linux agent. Windows
 and macOS agents write the same indices but were not tested: a field that differs shows as an empty cell.

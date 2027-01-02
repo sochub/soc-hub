@@ -258,11 +258,12 @@ class Inventory:
         self.indices, self.calls, self.status = indices, [], {}   # status: index -> HTTP status to answer instead
 
     async def send(self, url, method, headers, body, pinned_ip, secret=False, timeout=15, verify=True):
-        index = urlsplit(url).path.removeprefix("/wazuh-states-").removesuffix("/_search").replace("inventory-", "")
+        index = urlsplit(url).path[1:].removesuffix("/_search").replace("wazuh-states-", "").replace("inventory-", "")
         self.calls.append((index, method, body))
-        if index in self.status or index not in self.indices:
-            return {"status": self.status.get(index, 404), "headers": {}, "body": {"error": "indexer says no"}}
-        found = [d for d in self.indices[index] if _matches(body["query"], d)]
+        for name in index.split(","):   # one search over several indices fails when one of them does
+            if name in self.status or name not in self.indices:
+                return {"status": self.status.get(name, 404), "headers": {}, "body": {"error": "indexer says no"}}
+        found = [d for name in index.split(",") for d in self.indices[name] if _matches(body["query"], d)]
         return {"status": 200, "headers": {}, "body": {"hits": {"total": {"value": len(found)}, "hits": [
             {"_id": str(i), "_source": d} for i, d in enumerate(found[:body["size"]])]}}}
 
@@ -324,6 +325,7 @@ def _inventory():
     return Inventory(
         # 60 agents that start with the same letters come first: a lookup by "ws-12*" would never reach ws-12
         system=[_agent(f"{100 + i}", f"ws-12{i:02d}") for i in range(60)] + [_agent(*ws12), _agent(*other)],
+        hardware=[_agent(*ws12), _agent(*other)],
         networks=[_agent(*ws12, network={"ip": "10.0.0.12"}), _agent(*ws12, network={"ip": "10.0.0.12"}),  # a bond: one address twice
                   _agent(*ws12, network={"ip": "172.17.0.1"}), _agent(*other, network={"ip": "172.17.0.1"}),
                   _agent(*other, network={"ip": "10.9.0.5"})],
@@ -362,25 +364,36 @@ def test_evidence_is_read_for_that_agent_in_its_cluster(monkeypatch):
     assert "pw-wazuh" not in str(ev) and "indexer says no" not in str(ev)
     # an IP asset: the same agent, found by the address of one of its interfaces
     assert by_ip.status == "ok" and (by_ip.device["hostname"], by_ip.device["ip"]) == ("ws-12", "10.0.0.12")
-    assert [c[0] for c in idx.calls] == ["system", "vulnerabilities", "ports", "processes", "users",
+    assert [c[0] for c in idx.calls] == ["system,hardware", "vulnerabilities", "ports", "processes", "users",
                                          "networks", "vulnerabilities", "ports", "processes", "users"]
     assert {c[1] for c in idx.calls} == {"POST"}
 
 
 def test_evidence_is_not_read_for_an_unclear_or_refused_host(monkeypatch):
     idx = _inventory()
-    idx.indices["system"] += [_agent("007", "ws-99"), _agent("007", "WS-99.branch.example", "branch")]
+    for index in ("system", "hardware"):
+        idx.indices[index] += [_agent("007", "ws-99"), _agent("007", "WS-99.branch.example", "branch")]
     pulls = [("ws-404", "host"), ("10.1.1.1", "ip"), ("ws-99", "host"), ("172.17.0.1", "ip"), ("srv-db-01", "host"), ("10.9.0.5", "ip")]
     got = asyncio.run(_evidence(monkeypatch, idx, pulls, never_query=["srv-db-*"]))
     gone, no_ip, twins, docker, refused, refused_ip = [ev for _, ev in got]
     assert gone.status == "not_found" and gone.detail == "no agent named ws-404 in Wazuh 5"
     assert no_ip.status == "not_found" and no_ip.detail == "no agent with the address 10.1.1.1 in Wazuh 5"
     # the same agent id in two clusters is two agents
-    assert twins.status == "ambiguous" and [(r["id"], r["wazuh_cluster_name"]) for r in twins.sections[0]["rows"]] == [("007", "wazuh"), ("007", "branch")]
+    assert twins.status == "ambiguous" and [(r["id"], r["wazuh_cluster_name"]) for r in twins.sections[0]["rows"]] == [("007", "branch"), ("007", "wazuh")]
     # so is an address that two clusters use; one of them is on the never-query list, so the pull is refused
     assert docker.status == refused.status == refused_ip.status == "skipped"
     assert [got[i][0] for i in (3, 4, 5)] == ["failed"] * 3
-    assert {c[0] for c in idx.calls} == {"system", "networks"}   # nothing was read about any of them
+    assert {c[0] for c in idx.calls} == {"system,hardware", "networks"}   # nothing was read about any of them
+
+
+def test_a_host_is_found_before_the_vulnerability_feed_is_loaded(monkeypatch):
+    """Wazuh 5 holds back the system inventory (and has no vulnerabilities) until its feed is loaded."""
+    idx = _inventory()
+    idx.indices["system"], idx.indices["vulnerabilities"] = [], []
+    (_, ev), = asyncio.run(_evidence(monkeypatch, idx, [("ws-12", "host")]))
+    assert ev.status == "ok" and ev.device["id"] == "001" and ev.device["os"] == "linux"
+    vuln = next(s for s in ev.sections if s["title"] == "Open vulnerabilities")
+    assert vuln["rows"] == [] and "has not run" in vuln["note"]   # an empty list is not "no vulnerabilities"
 
 
 def test_a_failed_lookup_is_an_error_not_a_missing_host(monkeypatch):
