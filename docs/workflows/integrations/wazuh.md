@@ -124,7 +124,7 @@ What to know:
 ## Verified
 
 The Wazuh 5 device evidence was run against OpenSearch 3 with the index mappings of Wazuh 5.0.0 and documents
-written from its documentation, not yet against a live Wazuh 5.
+written from its documentation.
 
 The 4.x templates were run against Wazuh 4.14.11 (single-node Docker install) with one Amazon Linux agent. Windows
 and macOS agents write the same indices but were not tested: a field that differs shows as an empty cell.

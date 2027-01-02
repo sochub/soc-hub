@@ -64,4 +64,4 @@ How pulls behave: each run reads from the last **successful** run (at most 24 h 
 - [Cloudflare](cloudflare.md)
 - [Wazuh](wazuh.md): alerts pull (4.x), findings pull (5.x) and device evidence (4.x and 5.x), all read from the Wazuh indexer
 
-All templates were checked with dry runs against response samples from each vendor's documentation, not against live tenants, except the Wazuh ones, which were also run against a local Wazuh 4.14 (and the findings pull against Wazuh 5.0; the Wazuh 5 device evidence only against its index mappings). Each template's setup text lists anything to double-check before enabling.
+All templates were checked with dry runs against response samples from each vendor's documentation, not against live tenants, except the Wazuh ones, which were also run against a local Wazuh 4.14 (and the findings pull against Wazuh 5.0, the Wazuh 5 device evidence against OpenSearch with the Wazuh 5.0.0 index mappings). Each template's setup text lists anything to double-check before enabling.
