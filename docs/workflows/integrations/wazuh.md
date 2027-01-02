@@ -7,7 +7,8 @@ manager API or to an agent, and none changes anything in Wazuh.
 |---|---|---|---|
 | `wazuh-alerts-pull` | ingest | schedule `*/5 * * * *` | Wazuh 4.x alerts at or above a rule level → one pending alert each |
 | `wazuh5-findings-pull` | ingest | schedule `*/5 * * * *` | Wazuh 5.x findings at or above a rule level → one pending alert each ([below](#wazuh-5-findings-pull)) |
-| `device-evidence-wazuh` | triage | manual, for a case asset | The agent's open vulnerabilities, ports, processes and users → evidence on the asset |
+| `device-evidence-wazuh` | triage | manual, for a case asset | Wazuh 4.13 to 4.x: the agent's open vulnerabilities, ports, processes and users → evidence on the asset |
+| `device-evidence-wazuh5` | triage | manual, for a case asset | The same for Wazuh 5.x ([below](#wazuh-5-device-evidence)) |
 
 ## Setup
 
@@ -101,10 +102,32 @@ What to know:
 - It is the **last reported state**: the agent's inventory scan runs hourly by default. The workflow does not know
   whether the agent is connected right now.
 - The inventory indices exist from **Wazuh 4.13**, the vulnerability index from 4.8. On an older version the host
-  is reported as not found.
+  is reported as not found, and so it is on **Wazuh 5**, where the fields have other names: use
+  `device-evidence-wazuh5` there.
 - A section the user may not read (HTTP 403) says so; the other sections are still stored.
+
+## Wazuh 5 device evidence
+
+`device-evidence-wazuh5` stores the same four sections. Setup as for the [findings pull](#wazuh-5-findings-pull)
+(reach, host name, root certificate, same two secrets), with this role: `read` on `wazuh-states-inventory-*` and
+`wazuh-states-vulnerabilities*`. What differs from the 4.x template:
+
+- The agent is looked up by name in `wazuh-states-inventory-system` and `-hardware`: Wazuh 5 holds the first one back
+  until its vulnerability feed is loaded, which takes a while on a new install.
+- The agent is under `wazuh.agent` in every document. Inventory documents do not carry its address, so an IP asset
+  is looked up in `wazuh-states-inventory-networks`: the agent that has the address on an interface.
+- Everything is read for the agent id **and** `wazuh.cluster.name`. Clusters that share an indexer write to the same
+  indices, and each has its own agent 001. An agent name or address found in two clusters is "ambiguous".
+- Local users come most recent sign-in first, with their last sign-in and whether they are in sudoers (`roles`).
+- A vulnerability with severity `-` and score `-1` is one Wazuh has no score for yet. When none is reported, the section
+  says that this is also the answer while the vulnerability scan is off or has not run.
+- The evidence is stored under the tool name **Wazuh 5**. While you move from 4.x to 5 both templates can be enabled,
+  and the asset shows both answers.
 
 ## Verified
 
-Run against Wazuh 4.14.11 (single-node Docker install) with one Amazon Linux agent. Windows and macOS agents write
-the same indices but were not tested: a field that differs shows as an empty cell.
+The Wazuh 5 device evidence was run against Wazuh 5.0.0 (the official indexer, manager and agent images) with two
+Amazon Linux agents, all four sections; one agent had over 1,000 open vulnerabilities, the other none.
+
+The 4.x templates were run against Wazuh 4.14.11 (single-node Docker install) with one Amazon Linux agent. Windows
+and macOS agents write the same indices but were not tested: a field that differs shows as an empty cell.
