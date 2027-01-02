@@ -127,7 +127,7 @@ What to know:
 ## Verified
 
 The Wazuh 5 device evidence was run against Wazuh 5.0.0 (the official indexer, manager and agent images) with two
-Amazon Linux agents; its vulnerabilities section against OpenSearch 3 with the index mappings of Wazuh 5.0.0.
+Amazon Linux agents, all four sections; one agent had over 1,000 open vulnerabilities, the other none.
 
 The 4.x templates were run against Wazuh 4.14.11 (single-node Docker install) with one Amazon Linux agent. Windows
 and macOS agents write the same indices but were not tested: a field that differs shows as an empty cell.
