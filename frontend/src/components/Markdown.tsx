@@ -66,8 +66,8 @@ const ACTIONS: { icon: typeof Bold; label: string; key?: string; run: (ta: HTMLT
     { icon: ListOrdered, label: 'Numbered list', run: (ta) => prefixLines(ta, (i) => `${i + 1}. `) },
 ];
 
-/** Write/Preview tabs and a formatting toolbar around any textarea; the child keeps owning the value. */
-export function MarkdownField({ value, children, imageCaseId, replaceInValue }: { value: string; children: React.ReactNode; imageCaseId?: number; replaceInValue?: (from: string, to: string) => boolean }) {
+/** Write/Preview tabs and a formatting toolbar around any textarea; the child keeps owning the value. `onSubmit` runs on Cmd/Ctrl+Enter. */
+export function MarkdownField({ value, children, imageCaseId, replaceInValue, onSubmit }: { value: string; children: React.ReactNode; imageCaseId?: number; replaceInValue?: (from: string, to: string) => boolean; onSubmit?: () => void }) {
     const [preview, setPreview] = useState(false);
     const box = useRef<HTMLDivElement>(null);
     const textarea = () => box.current?.querySelector('textarea') ?? null;
@@ -75,6 +75,13 @@ export function MarkdownField({ value, children, imageCaseId, replaceInValue }: 
     const tab = (on: boolean) => cn('px-2 py-0.5 rounded-sm', on ? 'bg-raised text-fg' : 'text-muted hover:text-fg-2');
     const onKeyDown = (ev: React.KeyboardEvent) => {
         if (!(ev.metaKey || ev.ctrlKey) || ev.shiftKey || ev.altKey || !(ev.target instanceof HTMLTextAreaElement)) return;
+        if (ev.key === 'Enter' && onSubmit) {
+            // defaultPrevented: an open @mention list took this Enter to pick a person. repeat: the key is still held from that pick.
+            if (ev.defaultPrevented || ev.repeat || ev.nativeEvent.isComposing) return;
+            ev.preventDefault();
+            onSubmit();
+            return;
+        }
         const action = ACTIONS.find((a) => a.key === ev.key.toLowerCase());
         if (action) { ev.preventDefault(); action.run(ev.target); }
     };
