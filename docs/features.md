@@ -117,7 +117,9 @@ Create and work security cases with severity/status, tags, a description, attach
   (colour-coded) and ticks it. Deleting a task asks first.
 - **Artifacts & assets**: one **Add** dialog asks which you're adding: an **artifact** (evidence of the attacker: IP,
   domain, hash…, enrichable, promotable to an IOC) or an **asset** (a host, account or service of yours, with its
-  compromise status). The **Containment** list shows what automations contained, refused or released.
+  compromise status). Hovering a shortened value shows all of it; **Copy** takes it as it is and **Copy defanged**
+  as `hxxps://evil[.]example`, for a mail or a ticket. The **Containment** list shows what automations contained,
+  refused or released.
 - **Evidence**, **Guests**, **Report**, **Automation**, **Audit**, and **Network**: the investigation graph limited to
   this case and whatever its artifacts and IOCs connect to (two hops).
 

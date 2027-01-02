@@ -18,6 +18,7 @@ import CaseTasks from './CaseTasks';
 import CaseTimeline from './CaseTimeline';
 import CaseAssets, { AddAssetForm } from './CaseAssets';
 import CaseEvidence from './CaseEvidence';
+import CopyValue from './CopyValue';
 import CaseReport from './CaseReport';
 import TriagePanel from './TriagePanel';
 import FollowButton from './FollowButton';
@@ -474,13 +475,16 @@ export default function CaseDetail() {
                                                                     <Badge variant="medium">Isolated</Badge>
                                                                 )}
                                                             </div>
-                                                            <p className="text-sm text-fg font-mono truncate">{artifact.value}</p>
+                                                            <p className="text-sm text-fg font-mono truncate" title={artifact.value}>{artifact.value}</p>
                                                             <p className="text-xs text-fg-3 mt-2">
                                                                 Added {formatDateTime(artifact.created_at, me?.timezone)}
                                                             </p>
                                                             {artifactNote?.id === artifact.id && <p role="status" className="text-xs text-fg-2 mt-1">{artifactNote?.text}</p>}
-                                                            <button onClick={() => setIntelOpen(intelOpen === artifact.id ? null : artifact.id)}
-                                                                aria-expanded={intelOpen === artifact.id} className="mt-2 text-xs text-accent hover:underline rounded-sm focus-visible:outline-2 focus-visible:outline-accent">Threat intel</button>
+                                                            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                                                <button onClick={() => setIntelOpen(intelOpen === artifact.id ? null : artifact.id)}
+                                                                    aria-expanded={intelOpen === artifact.id} className="text-xs text-accent hover:underline rounded-sm focus-visible:outline-2 focus-visible:outline-accent">Threat intel</button>
+                                                                <CopyValue value={artifact.value} type={artifact.artifact_type} />
+                                                            </div>
                                                             {intelOpen === artifact.id && <div className="mt-2"><EnrichmentPanel kind="artifact" id={artifact.id} canRun={canRunIntel} /></div>}
                                                         </div>
                                                         {/* Hidden until hover on mouse devices; always shown on touch and when focused. */}

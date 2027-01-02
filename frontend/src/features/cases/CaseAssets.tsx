@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import CopyValue from './CopyValue';
 import DeviceEvidence from './DeviceEvidence';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Trash2, X, Server, User as UserIcon, Globe, Network, Box } from 'lucide-react';
@@ -16,6 +17,8 @@ const STATUSES: [string, string, Tone][] = [
     ['compromised', 'Compromised', 'critical'],
     ['not_compromised', 'Not compromised', 'ok'],
 ];
+// What an asset's name holds, in artifact types; the others share theirs.
+const ASSET_VALUE_TYPE: Record<string, string> = { host: 'hostname', account: 'email' };
 
 type AssetDraft = { name: string; asset_type: string; ip: string; domain: string; description: string; compromise_status: string; tags: string };
 const blankAsset = (): AssetDraft => ({ name: '', asset_type: 'host', ip: '', domain: '', description: '', compromise_status: 'unknown', tags: '' });
@@ -123,7 +126,7 @@ export default function CaseAssets({ caseId }: { caseId: number }) {
                         <article key={a.id} className="group rounded-md border border-line bg-panel p-3">
                             <div className="flex items-center gap-2">
                                 <Icon size={16} className="text-fg-3 shrink-0" aria-hidden />
-                                <span className="text-sm font-medium text-fg truncate">{a.name}</span>
+                                <span className="text-sm font-medium text-fg truncate" title={a.name}>{a.name}</span>
                                 <Stamp tone={st[2]}>{st[1]}</Stamp>
                                 {canEdit && (
                                     <span className="ml-auto flex items-center gap-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
@@ -133,6 +136,7 @@ export default function CaseAssets({ caseId }: { caseId: number }) {
                                 )}
                             </div>
                             {(a.ip || a.domain) && <p className="mt-1 text-xs font-mono text-fg-3">{[a.ip, a.domain].filter(Boolean).join(' · ')}</p>}
+                            <div className="mt-1"><CopyValue value={a.name} type={ASSET_VALUE_TYPE[a.asset_type] ?? a.asset_type} /></div>
                             {a.description && <p className="mt-1 text-sm text-fg-2 whitespace-pre-wrap">{a.description}</p>}
                             {a.tags.length > 0 && (
                                 <div className="mt-2 flex flex-wrap gap-1.5">
